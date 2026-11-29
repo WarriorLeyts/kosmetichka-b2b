@@ -15,6 +15,7 @@ import { createHash } from "crypto";
 import { resolveCustomerPriceType, priceFor, pricingCampaignActive, type PriceType } from "@/lib/pricing";
 import { pricingCustomer } from "@/lib/siteMode";
 import { catalogFlightKey, shareCatalogRequest } from "@/lib/catalogRequestFlight";
+import { noStoreProductResponse } from "@/lib/productResponse";
 
 const SORTS = ["popularity", "price_asc", "price_desc", "name"] as const;
 type Sort = (typeof SORTS)[number];
@@ -135,7 +136,7 @@ function shownPrices(idx: PriceIndex, type: PriceType, campaign: Campaign): Map<
 export async function GET(request: Request) {
   const cookieStore = await cookies();
   const key = catalogFlightKey(request, cookieStore.get("auth_token")?.value, cookieStore.get("admin_token")?.value);
-  return shareCatalogRequest(key, () => catalogProducts(request, cookieStore));
+  return noStoreProductResponse(await shareCatalogRequest(key, () => catalogProducts(request, cookieStore)));
 }
 
 async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType<typeof cookies>>) {
