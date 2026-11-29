@@ -9,6 +9,8 @@ import nodemailer from "nodemailer";
 import fs from "fs";
 import nodePath from "path";
 import { normalizePriceType } from "./price-types.js";
+import { campaignFromSettings, preserveCampaignPrices } from "./campaign-policy.js";
+import { planPriceImport } from "./promo-price-import.js";
 import { hideMissing, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
@@ -251,6 +253,9 @@ async function main() {
   if (anySplit) await ensureWarehouses(packageData, splits);
 
   const reserveCategories = originalPerfumeCategories(await prisma.category.findMany({ select: { guid: true, name: true, parentGuid: true } }));
+  // Read the same pricing window as the site. A normal exchange must not cancel a running campaign.
+  const promoSettings = await prisma.cmsSetting.findUnique({ where: { key: "promo" }, select: { value: true } });
+  const campaign = campaignFromSettings(promoSettings?.value);
 
   // Обрабатываем предложения
   const cameIntoStock = [];
@@ -258,6 +263,7 @@ async function main() {
   let changedWarehouseRows = 0;
   const present = [];
   let changedPrices = 0;
+  let retainedCampaignPrices = 0;
   let changedStock = 0;
 
   for (const [offerIndex, offer] of offers.entries()) {
@@ -272,15 +278,17 @@ async function main() {
     present.push(productGuid);
 
     // only what changed is written (audit P2-09): same price / stock → no query
-    const had = new Map(product.prices.map((x) => [x.priceType, x.price]));
-    const offeredTypes = new Set();
+    const incomingPrices = [];
     for (const item of toArray(offer.Цены?.Цена)) {
       const priceType = priceTypeMap.get(item.ИдТипаЦены);
       if (!priceType) continue;
-      offeredTypes.add(priceType);
       const price = toKopecks(item.ЦенаЗаЕдиницу);
+      incomingPrices.push({ priceType, price });
+    }
+    const plan = planPriceImport(product.prices, incomingPrices, { full, preserve: preserveCampaignPrices(campaign) });
+    retainedCampaignPrices += plan.retained;
+    for (const { priceType, price } of plan.upserts) {
       // an old value with a float tail (145.94999…) is rewritten once, rounded
-      if (had.get(priceType) === price) continue;
       await prisma.productPrice.upsert({
         where: { productGuid_priceType: { productGuid, priceType } },
         update: { price },
@@ -288,14 +296,10 @@ async function main() {
       });
       changedPrices++;
     }
-    // A full exchange is authoritative: a withdrawn shock price must not remain on the site.
-    // Partial exchanges omit unchanged prices, so absence alone never deletes them there.
-    if (full) {
-      const missing = ["promo_retail", "promo_wholesale", "promo_big_wholesale"].filter((t) => had.has(t) && !offeredTypes.has(t));
-      if (missing.length) {
-        const removed = await prisma.productPrice.deleteMany({ where: { productGuid, priceType: { in: missing } } });
-        changedPrices += removed.count;
-      }
+    // Only after the campaign ends can a full exchange withdraw missing promotional tariffs.
+    if (plan.remove.length) {
+      const removed = await prisma.productPrice.deleteMany({ where: { productGuid, priceType: { in: plan.remove } } });
+      changedPrices += removed.count;
     }
 
     const split = splits[offerIndex];
@@ -319,7 +323,7 @@ async function main() {
     }
   }
 
-  console.log(`Изменено цен: ${changedPrices}, остатков: ${changedStock}` + (anySplit ? `, строк остатков по складам: ${changedWarehouseRows}` : ""));
+  console.log(`Изменено цен: ${changedPrices}, сохранено акционных цен до конца акции: ${retainedCampaignPrices}, остатков: ${changedStock}` + (anySplit ? `, строк остатков по складам: ${changedWarehouseRows}` : ""));
   // a full upload without the split: the setting was switched off in 1C — the old split is stale
   if (full && !anySplit) {
     try {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LEGACY_CAMPAIGN, type Campaign } from "./campaign";
+import { campaignFromSettings } from "../scripts/campaign-policy.js";
 
 /**
  * A promotion's look of the site and the apps (admin panel → Акция), switched on and off by its dates:
@@ -81,7 +82,7 @@ export function promoActive(p: Pick<PromoSettings, "enabled" | "startsAt" | "end
 
 /** Old visual-only settings must not accidentally stop or extend legacy pricing. */
 export function campaignFromPromo(p: PromoSettings): Campaign {
-  return p.pricing ? { ...p.pricing, enabled: p.enabled, name: p.name, startsAt: p.startsAt, endsAt: p.endsAt } : LEGACY_CAMPAIGN;
+  return campaignFromSettings(p) as Campaign;
 }
 export function editablePromo(p: PromoSettings): PromoSettings {
   if (p.pricing) return p;
