@@ -35,3 +35,17 @@ it("publishes the product normally as soon as it has a photo", async () => {
 it("does not bypass an explicit hidden-brand rule merely because the customer has an order", async () => {
   m.role = "customer"; m.owns = true; m.hiddenBrand = true; expect((await get()).status).toBe(404);
 });
+it.each(["guest", "customer", "admin", "manager"])("never allows caching live product prices for %s", async role => {
+  m.role = role; m.photo = true;
+  const response = await get();
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(response.headers.get("Vary")).toContain("Cookie");
+  expect(response.headers.get("Vary")).toContain("X-Kosmetichka-Client");
+});
+it("returns an updated 1C price on the next product request", async () => {
+  m.role = "customer"; m.photo = true;
+  expect(await (await get()).json()).toMatchObject({ retailPrice: 500 });
+  m.db.product.findUnique.mockResolvedValue({ id: 42, name: "Крем", hidden: false, images: [{ path: "1c/p.jpg" }], prices: [{ priceType: "retail", price: 700 }], stock: 100 });
+  expect(await (await get()).json()).toMatchObject({ retailPrice: 700 });
+});

@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { productJson } from "@/lib/productResponse";
 import { cookies } from "next/headers";
 import { verifyToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -10,10 +11,10 @@ export async function GET(
 ) {
   const cookieStore = await cookies();
   const token = cookieStore.get("admin_token")?.value;
-  if (!token) return NextResponse.json({ error: "Не авторизован" }, { status: 401 });
+  if (!token) return productJson({ error: "Не авторизован" }, { status: 401 });
   const payload = await verifyToken(token);
   if (!payload?.id || !["admin", "manager"].includes(payload.role as string)) {
-    return NextResponse.json({ error: "Нет прав" }, { status: 403 });
+    return productJson({ error: "Нет прав" }, { status: 403 });
   }
 
   const { id } = await params;
@@ -32,12 +33,12 @@ export async function GET(
     },
   });
 
-  if (!product) return NextResponse.json({ error: "Не найден" }, { status: 404 });
+  if (!product) return productJson({ error: "Не найден" }, { status: 404 });
   // staff only: stock per 1C warehouse (empty when 1C doesn't split the stock)
   const stockByWarehouse = (await warehouseStockByProductId([product.id])).get(product.id) ?? [];
   // every barcode of the product in 1С (the exchange carries one)
   const barcodes = await prisma.productBarcode
     .findMany({ where: { productGuid: product.guid }, select: { barcode: true, unitName: true }, orderBy: { barcode: "asc" } })
     .catch(() => []);
-  return NextResponse.json({ product: { ...product, stockByWarehouse, barcodes } });
+  return productJson({ product: { ...product, stockByWarehouse, barcodes } });
 }
