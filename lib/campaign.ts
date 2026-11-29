@@ -1,3 +1,4 @@
+import { LEGACY_CAMPAIGN as fallbackCampaign } from "../scripts/campaign-policy.js";
 /** Serializable pricing policy shared by the server, CMS preview and apps. */
 export type Campaign = {
   enabled: boolean;
@@ -10,11 +11,7 @@ export type Campaign = {
   discountSteps: { from: number; percent: number }[];
 };
 /** Compatibility only: preserves the already running promotion until the first publication. */
-export const LEGACY_CAMPAIGN: Campaign = {
-  enabled: true, name: "Светлая пятница + ОПТ", startsAt: "2026-11-13T00:00:00+03:00", endsAt: "2026-12-01T00:00:00+03:00",
-  usePromoPrices: true, wholesaleMin: 5000, bigWholesaleMin: 25000,
-  discountSteps: [{ from: 40000, percent: 2 }, { from: 100000, percent: 3 }, { from: 300000, percent: 5 }],
-};
+export const LEGACY_CAMPAIGN: Campaign = fallbackCampaign;
 export function campaignActive(c: Campaign, now = Date.now()) {
   return c.enabled && (!c.startsAt || now >= Date.parse(c.startsAt)) && (!c.endsAt || now < Date.parse(c.endsAt));
 }
