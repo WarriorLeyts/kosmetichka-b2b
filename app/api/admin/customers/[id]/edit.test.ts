@@ -5,11 +5,11 @@ vi.mock("@/lib/onecCustomers", () => ({ CUSTOMER_GROUPS: ["Бимарзаева 
 const io = vi.hoisted(() => ({ assignCounterparty: vi.fn(), kickOrderTo1C: vi.fn() }));
 vi.mock("@/scripts/onec-counterparty.js", () => ({ assignCounterparty: io.assignCounterparty }));
 vi.mock("@/lib/onecOrders", () => ({ kickOrderTo1C: io.kickOrderTo1C }));
-const db = vi.hoisted(() => ({ customer: { findUnique: vi.fn(), update: vi.fn(async () => ({})) }, order: { findMany: vi.fn(async () => [{ id: 7 }]) } }));
+const db = vi.hoisted(() => ({ $queryRaw: vi.fn(async () => []), $transaction: vi.fn(), customer: { findUnique: vi.fn(), update: vi.fn(async () => ({})) }, order: { findMany: vi.fn(async () => [{ id: 7 }]) } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 import { PUT } from "./route";
 const call = (body: object) => PUT(new Request("https://x/api/admin/customers/5", { method: "PUT", body: JSON.stringify(body) }), { params: Promise.resolve({ id: "5" }) });
-beforeEach(() => { auth.admin = true; vi.resetAllMocks(); db.customer.findUnique.mockResolvedValue({ id: 5, phone: "89991234567", priceType: "wholesale", manager: "Бимарзаева Раяна", oneCId: null }); io.assignCounterparty.mockResolvedValue({ ref: "11111111-1111-1111-1111-111111111111" }); db.order.findMany.mockResolvedValue([{ id: 7 }]); });
+beforeEach(() => { auth.admin = true; vi.resetAllMocks(); db.$transaction.mockImplementation(async (cb) => cb(db)); db.customer.findUnique.mockResolvedValue({ id: 5, phone: "89991234567", priceType: "wholesale", manager: "Бимарзаева Раяна", oneCId: null }); io.assignCounterparty.mockResolvedValue({ ref: "11111111-1111-1111-1111-111111111111" }); db.order.findMany.mockResolvedValue([{ id: 7 }]); });
 it("repairs an assigned manager with no ID and saves both fields after 1C succeeds", async () => {
  expect((await call({ manager: "Бимарзаева Раяна", oneCId: "" })).status).toBe(200);
  expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ manager: "Бимарзаева Раяна", oneCId: "11111111-1111-1111-1111-111111111111" }) }));
@@ -37,4 +37,19 @@ it("a manager cannot enable franchise pricing or edit a profile through a direct
   auth.admin = false;
   expect((await call({ priceType: "franchise" })).status).toBe(403);
   expect(db.customer.update).not.toHaveBeenCalled();
+});
+
+it("records the first successful manager assignment for an eligible wholesaler", async () => {
+ db.customer.findUnique.mockResolvedValue({ id:5,priceType:'wholesale',manager:null,oneCId:null,managerAcquisitionEligible:true,managerAcquiredAt:null });
+ expect((await call({manager:'Бимарзаева Раяна'})).status).toBe(200);
+ expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({managerAcquiredAt:expect.any(Date)})}));
+});
+it("does not turn a repaired or previously known manager into new wholesale acquisition", async () => {
+ db.customer.findUnique.mockResolvedValue({id:5,priceType:'wholesale',manager:'Бимарзаева Раяна',oneCId:null,managerAcquisitionEligible:false});
+ expect((await call({manager:'Бимарзаева Раяна'})).status).toBe(200);
+ expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.not.objectContaining({managerAcquiredAt:expect.anything()})}));
+});
+it("ignores a forged acquisition timestamp supplied with an ordinary profile edit", async () => {
+ expect((await call({address:'New',managerAcquiredAt:'2000-01-01'})).status).toBe(200);
+ expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.not.objectContaining({managerAcquiredAt:expect.anything()})}));
 });

@@ -183,12 +183,13 @@ export async function POST(request: Request) {
         where: { id: again.id },
         data: {
           ...customerData,
+          ...(oneCCustomer?.manager?.trim() ? { managerAcquisitionEligible: false } : {}),
           requestStaleAt: null,
           ...(shop ? {} : { shopType: null, shopLink: null }),
           ...(wantsBig ? {} : { roleRequest: null, roleRequestStatus: null, roleRequestedAt: null }),
         },
       })
-    : await prisma.customer.create({ data: customerData });
+    : await prisma.customer.create({ data: { ...customerData, managerAcquisitionEligible: !oneCCustomer?.manager?.trim() } });
   // The phone was confirmed above. Start card discovery now, without delaying registration on MAXMA/1C.
   if (!foreignPhone && shouldAutoApprove && effectivePriceType === "retail") {
     after(() => syncCustomerCard(customer.id));

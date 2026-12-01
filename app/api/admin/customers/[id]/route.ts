@@ -1,3 +1,4 @@
+import { saveCustomerManager } from "@/lib/saveCustomerManager";
 import path from "path";
 import { unlink } from "fs/promises";
 import { PROOF_DIR } from "@/lib/proofs";
@@ -86,13 +87,15 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       }, group);
       data.oneCId = linked.ref;
       data.manager = group;
+
     } catch (error) {
       return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось связать клиента с 1С. Изменения не сохранены." }, { status: 400 });
     }
   }
 
   try {
-    await prisma.customer.update({ where: { id }, data });
+    if (needsLink && group) await prisma.$transaction(tx => saveCustomerManager(tx, id, data, group, priceType));
+    else await prisma.customer.update({ where: { id }, data: { ...data, ...(data.manager ? { managerAcquisitionEligible: false } : {}) } });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
       return NextResponse.json({ error: "Этот телефон уже указан у другого клиента" }, { status: 409 });

@@ -183,7 +183,7 @@ async function main() {
     const upgrade = oc.priceType === "wholesale" && !["wholesale", "big_wholesale", "franchise"].includes(customer.priceType);
     const result = await prisma.customer.updateMany({
       where: { id: customer.id, priceType: customer.priceType, oneCId: null, phone: customer.phone, phoneUnverified: false, manager: customer.manager },
-      data: { oneCId: oc.oneCId, manager: oc.manager, isApproved: true, ...(upgrade ? { priceType: "wholesale" } : {}) },
+      data: { oneCId: oc.oneCId, manager: oc.manager, managerAcquisitionEligible: false, isApproved: true, ...(upgrade ? { priceType: "wholesale" } : {}) },
     });
     if (result.count) await prisma.order.updateMany({ where: { customerId: customer.id, status: { in: ["payment", "approved"] }, oneCExportedAt: null }, data: { oneCNextTryAt: null } });
     linked += result.count;
@@ -199,7 +199,7 @@ async function main() {
   for (const c of withLink) {
     const m = groupOf.get(c.oneCId);
     if (m && m !== c.manager) {
-      await prisma.customer.update({ where: { id: c.id }, data: { manager: m } });
+      await prisma.customer.update({ where: { id: c.id }, data: { manager: m, ...(m ? { managerAcquisitionEligible: false } : {}) } });
       managerFixed++;
     }
   }

@@ -1,3 +1,4 @@
+import { dashboardRange } from "@/lib/dashboardMetrics";
 import { NextRequest, NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -36,6 +37,8 @@ export async function GET(request: NextRequest) {
     ? { OR: [{ priceType: { in: types } }, { priceType: null, customer: { priceType: { in: types } } }] }
     : {};
 
+  const summaryPeriod = sp.get("summaryPeriod");
+  if (summaryPeriod && !["today", "7d", "30d", "all"].includes(summaryPeriod)) return NextResponse.json({ error: "Неверный период сводки" }, { status: 400 });
   const dates = parseOrderDates(sp);
   if ("error" in dates) return NextResponse.json({ error: dates.error }, { status: 400 });
   const { businessToday, date: selectedDate, dateFrom, dateTo } = dates;
@@ -46,7 +49,7 @@ export async function GET(request: NextRequest) {
   // the summary tiles: the chosen day (or all dates) and the search, every status
   const scope: Prisma.OrderWhereInput = {
     AND: [mine, typeWhere],
-    ...(dates.createdAt ? { createdAt: dates.createdAt } : {}),
+    ...(summaryPeriod ? { createdAt: dashboardRange(summaryPeriod).createdAt } : dates.createdAt ? { createdAt: dates.createdAt } : {}),
     customer: customerSearch
       ? {
           OR: [
@@ -134,6 +137,7 @@ export async function GET(request: NextRequest) {
     totalCount,
     totalPages: Math.ceil(totalCount / PAGE_SIZE),
     filters: {
+      summaryPeriod,
       date: selectedDate,
       dateFrom,
       dateTo,
