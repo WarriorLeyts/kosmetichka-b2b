@@ -59,7 +59,7 @@ export async function buildProductRequest(
   const campaign = await getCampaign();
   const pm = Object.fromEntries(product.prices.map((p) => [p.priceType, Number(p.price)]));
   const price = Math.round(
-    priceFor({ franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, resolveCustomerPriceType(customer), Date.now(), campaign)
+    priceFor({ franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, resolveCustomerPriceType(customer), Date.now(), campaign)
   );
 
   return {

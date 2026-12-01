@@ -32,12 +32,14 @@ function maskGuestPrices(product: any) {
  */
 type PriceIndex = {
   at: number;
+  policy: string;
   wholesale: Map<string, number>;
   franchise: Map<string, number>;
   retail: Map<string, number>;
   discount: Map<string, number>;
   big: Map<string, number>;
   promoRetail: Map<string, number>;
+  promoDiscount: Map<string, number>;
   promoWholesale: Map<string, number>;
   promoBig: Map<string, number>;
   sale: Set<string>;
@@ -48,11 +50,14 @@ let priceMemo: PriceIndex | null = null;
 /** Price-sorted product ids per filter set (see the price sort below), max 100 entries, 1 min. */
 const sortedMemo = new Map<string, { at: number; ids: number[] }>();
 let priceMemoLoading: Promise<PriceIndex> | null = null;
-async function priceIndex(): Promise<PriceIndex> {
-  if (priceMemo && Date.now() - priceMemo.at < 120_000) return priceMemo;
-  if (!priceMemoLoading) {
+let loadingPolicy = "";
+async function priceIndex(campaign: Campaign): Promise<PriceIndex> {
+  const policy = JSON.stringify([campaign.enabled, campaign.startsAt, campaign.endsAt, campaign.usePromoPrices]);
+  if (priceMemo && priceMemo.policy === policy && Date.now() - priceMemo.at < 120_000) return priceMemo;
+  if (!priceMemoLoading || loadingPolicy !== policy) {
+    loadingPolicy = policy;
     priceMemoLoading = prisma.productPrice
-      .findMany({ where: { priceType: { in: ["wholesale", "discount", "retail", "big_wholesale", "promo_retail", "promo_wholesale", "promo_big_wholesale", "franchise", "франшиза"] } }, select: { productGuid: true, priceType: true, price: true } })
+      .findMany({ where: { priceType: { in: ["wholesale", "discount", "retail", "big_wholesale", "promo_retail", "promo_discount", "promo_wholesale", "promo_big_wholesale", "franchise", "франшиза"] } }, select: { productGuid: true, priceType: true, price: true } })
       .then((rows) => {
         const franchise = new Map<string, number>();
         const wholesale = new Map<string, number>();
@@ -60,6 +65,7 @@ async function priceIndex(): Promise<PriceIndex> {
         const discount = new Map<string, number>();
         const big = new Map<string, number>();
         const promoRetail = new Map<string, number>();
+        const promoDiscount = new Map<string, number>();
         const promoWholesale = new Map<string, number>();
         const promoBig = new Map<string, number>();
         const sale = new Set<string>();
@@ -69,6 +75,7 @@ async function priceIndex(): Promise<PriceIndex> {
           else if (r.priceType === "retail") retail.set(r.productGuid, r.price);
           else if (r.priceType === "big_wholesale") big.set(r.productGuid, r.price);
           else if (r.priceType === "promo_retail") promoRetail.set(r.productGuid, r.price);
+          else if (r.priceType === "promo_discount") promoDiscount.set(r.productGuid, r.price);
           else if (r.priceType === "promo_wholesale") promoWholesale.set(r.productGuid, r.price);
           else if (r.priceType === "promo_big_wholesale") promoBig.set(r.productGuid, r.price);
           else if (r.priceType === "discount") {
@@ -76,12 +83,12 @@ async function priceIndex(): Promise<PriceIndex> {
             discount.set(r.productGuid, r.price);
           }
         }
-        const next: PriceIndex = { at: Date.now(), franchise, wholesale, retail, discount, big, promoRetail, promoWholesale, promoBig, sale, shown: new Map() };
-        priceMemo = next;
+        const next: PriceIndex = { at: Date.now(), policy, franchise, wholesale, retail, discount, big, promoRetail, promoDiscount, promoWholesale, promoBig, sale, shown: new Map() };
+        if (loadingPolicy === policy) priceMemo = next;
         return next;
       })
       .finally(() => {
-        priceMemoLoading = null;
+        if (loadingPolicy === policy) priceMemoLoading = null;
       });
   }
   return priceMemoLoading;
@@ -121,11 +128,11 @@ function shownPrices(idx: PriceIndex, type: PriceType, campaign: Campaign): Map<
   const hit = idx.shown.get(key);
   if (hit) return hit;
   const out = new Map<string, number>();
-  const guids = new Set([idx.franchise, idx.retail, idx.discount, idx.wholesale, idx.big, idx.promoRetail, idx.promoWholesale, idx.promoBig].flatMap((m) => [...m.keys()]));
+  const guids = new Set([idx.franchise, idx.retail, idx.discount, idx.wholesale, idx.big, idx.promoRetail, idx.promoDiscount, idx.promoWholesale, idx.promoBig].flatMap((m) => [...m.keys()]));
   for (const guid of guids) {
     const price = priceFor({ franchisePrice: idx.franchise.get(guid), retailPrice: idx.retail.get(guid), discountPrice: idx.discount.get(guid),
       wholesalePrice: idx.wholesale.get(guid), bigWholesalePrice: idx.big.get(guid),
-      promoRetailPrice: idx.promoRetail.get(guid), promoWholesalePrice: idx.promoWholesale.get(guid),
+      promoRetailPrice: idx.promoRetail.get(guid), promoDiscountPrice: idx.promoDiscount.get(guid), promoWholesalePrice: idx.promoWholesale.get(guid),
       promoBigWholesalePrice: idx.promoBig.get(guid) }, type, now, campaign);
     if (price > 0) out.set(guid, price);
   }
@@ -205,8 +212,8 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
     // «Со скидкой»: a flag kept by import-prices.js (was an IN-list of thousands of guids — audit PERF-02)
     ...(quick.includes("sale") ? (pricingCampaignActive(Date.now(), campaign) && campaign.usePromoPrices) ? { OR: [
       { hasDiscount: true },
-      { prices: { some: { priceType: shownType === "big_wholesale" ? "promo_big_wholesale"
-        : shownType === "wholesale" ? "promo_wholesale" : "promo_retail", price: { gt: 0 } } } },
+      { prices: { some: { priceType: { in: shownType === "big_wholesale" ? ["promo_big_wholesale"]
+        : shownType === "wholesale" ? ["promo_wholesale"] : ["promo_retail", "promo_discount"] }, price: { gt: 0 } } } },
     ] } : { hasDiscount: true } : {}),
     ...(quick.includes("gift")
       ? { name: { contains: "Подарок", mode: "insensitive" } }
@@ -247,7 +254,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   /** price range / «sale» → the guids that pass (null — no such filter) */
   async function priceFilterGuids(): Promise<string[] | null> {
     if (priceMin === null && priceMax === null) return null;
-    const prices = await priceIndex();
+    const prices = await priceIndex(campaign);
     // by the prices this viewer sees — a guest never by wholesale ones (he could narrow the range down
     // and work out the hidden wholesale price of any product)
     const priceList = shownPrices(prices, shownType, campaign);
@@ -358,7 +365,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   // already price-filtered before it reaches memory.
 
   // ── Steps 1–3: price range / sale → guid constraint (from the cached index) ──
-  const prices = await priceIndex();
+  const prices = await priceIndex(campaign);
   const priceList = shownPrices(prices, shownType, campaign);
   const priceGuids = await priceFilterGuids();
   if (priceGuids) where.guid = { in: priceGuids };

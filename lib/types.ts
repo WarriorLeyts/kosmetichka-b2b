@@ -35,6 +35,7 @@ export type FlatProduct = {
   bigWholesalePrice?: number | null;
   franchisePrice?: number | null;
   promoRetailPrice?: number | null;
+  promoDiscountPrice?: number | null;
   promoWholesalePrice?: number | null;
   promoBigWholesalePrice?: number | null;
   regularPrices?: {

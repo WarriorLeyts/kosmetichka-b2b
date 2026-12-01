@@ -89,7 +89,7 @@ export async function priceOrder(
     const product = productById.get(Number(item.id));
     return {
       ...withFlatPrices(product ?? { prices: [] }, campaign, customer.priceType === "franchise"),
-      ...(product && isCardProduct(product) ? { retailPrice: CARD_PRICE, discountPrice: CARD_PRICE, wholesalePrice: CARD_PRICE, bigWholesalePrice: CARD_PRICE, regularPrices: { retailPrice: CARD_PRICE, discountPrice: CARD_PRICE, wholesalePrice: CARD_PRICE, bigWholesalePrice: CARD_PRICE }, promoRetailPrice: null, promoWholesalePrice: null, promoBigWholesalePrice: null } : {}),
+      ...(product && isCardProduct(product) ? { retailPrice: CARD_PRICE, discountPrice: CARD_PRICE, wholesalePrice: CARD_PRICE, bigWholesalePrice: CARD_PRICE, regularPrices: { retailPrice: CARD_PRICE, discountPrice: CARD_PRICE, wholesalePrice: CARD_PRICE, bigWholesalePrice: CARD_PRICE }, promoRetailPrice: null, promoDiscountPrice: null, promoWholesalePrice: null, promoBigWholesalePrice: null } : {}),
       quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
     };
   });

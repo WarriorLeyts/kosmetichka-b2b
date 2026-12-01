@@ -33,6 +33,7 @@ export function withFlatPrices<
   const prices = product.prices?.filter(p => allowFranchise || !["franchise", "франшиза"].includes(p.priceType.trim().toLowerCase()));
   const flat = { ...product, prices, ...regularPrices, regularPrices,
     promoRetailPrice: special("promo_retail"),
+    promoDiscountPrice: special("promo_discount"),
     promoWholesalePrice: special("promo_wholesale"),
     promoBigWholesalePrice: special("promo_big_wholesale"),
   };
