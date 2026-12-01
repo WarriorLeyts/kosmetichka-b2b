@@ -48,7 +48,7 @@ export async function GET(request: Request) {
     const [cards, acquired, start] = await Promise.all([
       prisma.orderItem.findMany({ where: { ...CARD_ITEM_WHERE, order: { status: "exported", createdAt: range.createdAt } },
         select: { price: true, total: true, quantity: true, order: { select: { customerId: true } } } }),
-      prisma.customer.findMany({ where: { managerAcquiredAt: { not: null, lte: range.to }, managerAcquisitionEligible: true,
+      prisma.customer.findMany({ where: { managerAcquiredAt: { not: null, lte: range.to },
         orders: { some: { status: { not: "cancelled" }, priceType: { in: WHOLESALE_ORDER_TYPES } } } },
         select: { managerAcquiredAt: true, orders: { where: { status: { not: "cancelled" }, priceType: { in: WHOLESALE_ORDER_TYPES } },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 1, select: { createdAt: true } } } }),

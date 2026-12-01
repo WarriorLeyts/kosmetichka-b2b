@@ -1,4 +1,4 @@
-import { managerAcquisitionData } from "./dashboardMetrics";
+import { saveCustomerManager } from "./saveCustomerManager";
 import { prisma } from "@/lib/prisma";
 import { IMPORT_GROUPS } from "../scripts/onec-groups.js";
 import { assignCounterparty } from "../scripts/onec-counterparty.js";
@@ -32,15 +32,15 @@ export async function assignCustomerGroup(customerId: number, group: string): Pr
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   const name = customer.companyName || customer.name || customer.phone || "";
-  await prisma.$transaction([
+  await prisma.$transaction(async tx => {
     // another site customer linked to the same counterparty keeps it; this one gets it too
-    prisma.customer.update({ where: { id: customerId }, data: { ...managerAcquisitionData(customer, g, customer.priceType), oneCId: r.ref, manager: g, ...(customer.isApproved ? {} : { isApproved: true }) } }),
-    prisma.oneCCustomer.upsert({
+    await saveCustomerManager(tx, customerId, { oneCId: r.ref, manager: g, ...(customer.isApproved ? {} : { isApproved: true }) }, g, customer.priceType);
+    await tx.oneCCustomer.upsert({
       where: { oneCId: r.ref },
       update: { manager: g },
       create: { oneCId: r.ref, name, phone: customer.phone, manager: g, priceType: customer.priceType },
-    }),
-  ]);
+    });
+  });
   // the customer's orders waiting for 1С — try now
   const waiting = await prisma.order.findMany({ where: { customerId, status: { in: ["payment", "approved"] }, oneCExportedAt: null }, select: { id: true } });
   if (waiting.length) {
