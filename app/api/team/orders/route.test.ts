@@ -89,3 +89,11 @@ describe("order date intervals", () => {
     expect(db.order.findMany).not.toHaveBeenCalled();
   });
 });
+
+it("preserves Moscow calendar summary scope for a status drilldown", async () => {
+ await request("summaryPeriod=7d&status=exported");
+ const query = db.order.findMany.mock.calls[0][0] as {where:{createdAt:{gte:Date;lte:Date};status:string}};
+ expect(query.where.status).toBe('exported');
+ expect(query.where.createdAt.gte.toISOString()).toMatch(/T21:00:00.000Z$/);
+ expect(query.where.createdAt.lte).toBeInstanceOf(Date);
+});

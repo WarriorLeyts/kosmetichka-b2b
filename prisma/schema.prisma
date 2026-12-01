@@ -255,6 +255,10 @@ model Customer {
 
   oneCId  String?
   manager String?
+  /// First verified manual manager assignment; immutable after acquisition. Historical unknowns are not backfilled.
+  managerAcquiredAt DateTime?
+  /// False for existing/automatically linked manager customers, including after unlinking.
+  managerAcquisitionEligible Boolean @default(true)
 
   priceType String @default("wholesale")
   /// Highest wholesale price type the admin granted ("wholesale" | "big_wholesale"); null — retail only.
@@ -306,6 +310,7 @@ model Customer {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([managerAcquiredAt])
   @@index([email])
   // @@index([phone]) removed — @unique above already creates the index
 }

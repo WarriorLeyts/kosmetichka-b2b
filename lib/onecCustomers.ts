@@ -1,3 +1,4 @@
+import { managerAcquisitionData } from "./dashboardMetrics";
 import { prisma } from "@/lib/prisma";
 import { IMPORT_GROUPS } from "../scripts/onec-groups.js";
 import { assignCounterparty } from "../scripts/onec-counterparty.js";
@@ -33,7 +34,7 @@ export async function assignCustomerGroup(customerId: number, group: string): Pr
   const name = customer.companyName || customer.name || customer.phone || "";
   await prisma.$transaction([
     // another site customer linked to the same counterparty keeps it; this one gets it too
-    prisma.customer.update({ where: { id: customerId }, data: { oneCId: r.ref, manager: g, ...(customer.isApproved ? {} : { isApproved: true }) } }),
+    prisma.customer.update({ where: { id: customerId }, data: { ...managerAcquisitionData(customer, g, customer.priceType), oneCId: r.ref, manager: g, ...(customer.isApproved ? {} : { isApproved: true }) } }),
     prisma.oneCCustomer.upsert({
       where: { oneCId: r.ref },
       update: { manager: g },

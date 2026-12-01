@@ -38,3 +38,18 @@ it("a manager cannot enable franchise pricing or edit a profile through a direct
   expect((await call({ priceType: "franchise" })).status).toBe(403);
   expect(db.customer.update).not.toHaveBeenCalled();
 });
+
+it("records the first successful manager assignment for an eligible wholesaler", async () => {
+ db.customer.findUnique.mockResolvedValue({ id:5,priceType:'wholesale',manager:null,oneCId:null,managerAcquisitionEligible:true,managerAcquiredAt:null });
+ expect((await call({manager:'Бимарзаева Раяна'})).status).toBe(200);
+ expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({managerAcquiredAt:expect.any(Date)})}));
+});
+it("does not turn a repaired or previously known manager into new wholesale acquisition", async () => {
+ db.customer.findUnique.mockResolvedValue({id:5,priceType:'wholesale',manager:'Бимарзаева Раяна',oneCId:null,managerAcquisitionEligible:false});
+ expect((await call({manager:'Бимарзаева Раяна'})).status).toBe(200);
+ expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.not.objectContaining({managerAcquiredAt:expect.anything()})}));
+});
+it("ignores a forged acquisition timestamp supplied with an ordinary profile edit", async () => {
+ expect((await call({address:'New',managerAcquiredAt:'2000-01-01'})).status).toBe(200);
+ expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.not.objectContaining({managerAcquiredAt:expect.anything()})}));
+});

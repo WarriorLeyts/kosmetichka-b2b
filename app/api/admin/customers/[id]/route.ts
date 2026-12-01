@@ -1,3 +1,4 @@
+import { managerAcquisitionData } from "@/lib/dashboardMetrics";
 import path from "path";
 import { unlink } from "fs/promises";
 import { PROOF_DIR } from "@/lib/proofs";
@@ -86,6 +87,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       }, group);
       data.oneCId = linked.ref;
       data.manager = group;
+      Object.assign(data, managerAcquisitionData(current, group, priceType));
     } catch (error) {
       return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось связать клиента с 1С. Изменения не сохранены." }, { status: 400 });
     }
