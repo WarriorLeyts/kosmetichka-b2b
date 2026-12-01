@@ -1,3 +1,4 @@
+import { assertCanPurchaseCard } from "./cardPurchaseState";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { CARD_PRODUCT_NAME, cardOrderComment, cardRegistration, isCardProduct } from "./cardPurchase";
@@ -20,6 +21,7 @@ export async function assemblyCardOffer(orderId: number) {
   if (!order) throw new CardPurchaseError("Заказ не найден", 404);
   if (order.status !== "assembly" || order.oneCExportedAt || order.oneCSendingAt || order.oneCRef || order.oneCStockRef) throw new CardPurchaseError("Карту можно добавить только во время сборки, до передачи заказа в 1С.", 409);
   if (!["retail", "discount"].includes(order.customer.priceType ?? "") || cardGivesDiscount(order.customer)) throw new CardPurchaseError("Карта доступна розничному клиенту без скидочной карты.", 409);
+  await assertCanPurchaseCard(order.customer, prisma, orderId);
   const campaign = await getCampaign();
   const products = await prisma.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, guid: true, name: true, prices: { select: { priceType: true, price: true } } } });
   const byId = new Map(products.map(p => [p.id, p]));
@@ -40,6 +42,7 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
   if (!["retail", "discount"].includes(customer.priceType ?? "") || !["retail", "discount"].includes(order.priceType ?? customer.priceType) || cardGivesDiscount(customer)) throw new CardPurchaseError("Покупка карты доступна розничному клиенту без скидочной карты.", 409);
   const phone = maxmaPhone(customer.phone ?? "");
   if (!phone) throw new CardPurchaseError("Для оформления карты укажите российский телефон в аккаунте клиента.");
+  await assertCanPurchaseCard(customer, prisma, orderId);
   const cardProduct = await findCardCatalogProduct();
   if (order.items.some(i => i.productId === cardProduct.id || isCardProduct({ name: i.productName }))) throw new CardPurchaseError("Карта уже добавлена в этот заказ.", 409);
   const campaign = await getCampaign();
@@ -75,6 +78,7 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
     await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${customer.id} FOR UPDATE`;
     const fresh = await tx.customer.findUnique({ where: { id: customer.id }, select: { phone: true, priceType: true, loyaltyCard: true, maxmaDiscount: true } });
     if (!fresh || fresh.phone !== customer.phone || fresh.priceType !== customer.priceType || fresh.loyaltyCard !== customer.loyaltyCard || fresh.maxmaDiscount !== customer.maxmaDiscount) throw new CardPurchaseError("Данные клиента изменились. Обновите заказ и повторите.", 409);
+    await assertCanPurchaseCard({ id: customer.id, ...fresh }, tx, orderId);
     const result = await tx.order.updateMany({ where: { id: orderId, status: "assembly", updatedAt: order.updatedAt, oneCExportedAt: null, oneCSendingAt: null }, data: { total, discount, bonusesApplied: applied, bonusesCollected: collected, promoCode: promoApplied ? order.promoCode : null, priceTier: "discount", customerConfirmed: false, comment } });
     if (!result.count) throw new CardPurchaseError("Заказ изменился. Обновите его и повторите действие.", 409);
     for (let i = 0; i < order.items.length; i++) await tx.orderItem.update({ where: { id: order.items[i].id }, data: { price: lines[i].price, total: lines[i].total, discount: discounts[i], bonusDiscount: bonusLines[i] } });

@@ -1,3 +1,4 @@
+import { decemberDrawForOrder } from "@/lib/decemberDraw";
 import { pendingFranchiseOrder } from "@/lib/franchise";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -36,6 +37,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   return NextResponse.json({
     id: order.id,
+    promotionParticipation: decemberDrawForOrder(order.promotionParticipation, order.status),
     service: orderService(order),
     customerConfirmed: order.customerConfirmed,
     /** the customer may still change the order (quantities, remove, add) */

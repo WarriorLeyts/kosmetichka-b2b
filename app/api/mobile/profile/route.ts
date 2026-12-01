@@ -1,3 +1,4 @@
+import { cardPurchaseState } from "@/lib/cardPurchaseState";
 import { cardGivesDiscount } from "@/lib/discountCard";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
@@ -37,7 +38,7 @@ export async function GET() {
   if (!row) return NextResponse.json({ error: "Нужно войти" }, { status: 401 });
   // hasCard: the card gives the discount price (lib/discountCard.ts); cardLinked: any card is linked
   const { loyaltyCard, maxmaDiscount, ...customer } = row;
-  return NextResponse.json({ customer: { ...customer, hasCard: cardGivesDiscount({ loyaltyCard, maxmaDiscount }), cardLinked: Boolean(loyaltyCard?.trim()) } });
+  return NextResponse.json({ customer: { ...customer, ...await cardPurchaseState(row), hasCard: cardGivesDiscount({ loyaltyCard, maxmaDiscount }), cardLinked: Boolean(loyaltyCard?.trim()) } });
 }
 
 const ERRORS: Record<string, string> = {

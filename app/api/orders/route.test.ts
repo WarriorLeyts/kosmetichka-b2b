@@ -17,7 +17,8 @@ vi.mock("@/lib/mail", () => ({ sendMail: vi.fn(async () => {}) }));
 const db = vi.hoisted(() => ({
   customer: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
   product: { findMany: vi.fn() },
-  order: { create: vi.fn(), update: vi.fn() },
+  order: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn(async () => null) },
+  $queryRaw: vi.fn(),
   orderItem: { findMany: vi.fn(async () => []), update: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -414,4 +415,31 @@ describe("December gift card order", () => {
    expect((await order({ items: items({ ...registration, birthDate: "" }) })).status).toBe(400);
    expect(created).toBeNull();
  });
+});
+
+it("rejects a second ordered card before issuance, but accepts goods-only at retail prices", async () => {
+ db.customer.findUnique.mockResolvedValue(customer("retail"));
+ db.order.findFirst.mockResolvedValue({ id: 499 } as never);
+ db.product.findMany.mockResolvedValue([blush, { ...product(3, { retail: 990 }), name: "Карта Косметичка" }]);
+ const response = await order({ items: [{ id: 1, quantity: 2 }, { id: 3, quantity: 1, cardRegistration: { fullName: "Анна Иванова", birthDate: "01.01.1990", free: true } }] });
+ expect(response.status).toBe(400); expect(await response.json()).toMatchObject({ code: "card_already_ordered", cardPurchaseOrderId: 499 }); expect(created).toBeNull();
+ expect((await order({ items: [{ id: 1, quantity: 2 }] })).status).toBe(200);
+ expect(created?.data.total).toBe(2240);
+ db.order.findFirst.mockResolvedValue(null);
+});
+it("rechecks card history under the account row lock and rejects a parallel claim before any write", async () => {
+ db.customer.findUnique.mockResolvedValue(customer("retail"));
+ db.product.findMany.mockResolvedValue([blush, { ...product(3, { retail: 990 }), name: "Карта Косметичка" }]);
+ db.order.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 498 } as never);
+ const response = await order({ items: [{ id: 1, quantity: 2 }, { id: 3, quantity: 1, cardRegistration: { fullName: "Анна Иванова", birthDate: "01.01.1990" } }] });
+ expect(response.status).toBe(409); expect(await response.json()).toMatchObject({ code: "card_already_ordered", cardPurchaseOrderId: 498 });
+ expect(db.$queryRaw).toHaveBeenCalled(); expect(created).toBeNull();
+});
+it("freezes draw qualification before card discount in the created order", async () => {
+ policy.value = { ...LEGACY_CAMPAIGN, startsAt: "2026-12-01T00:00:00+03:00", endsAt: "2027-01-01T00:00:00+03:00", freeCardMin: 3990 };
+ vi.spyOn(Date,"now").mockReturnValue(Date.parse("2026-12-01T15:00:00+03:00"));
+ db.customer.findUnique.mockResolvedValue(customer("retail"));
+ db.product.findMany.mockResolvedValue([product(1,{retail:4200,discount:3700}),{...product(3,{retail:990}),name:"Карта Косметичка"}]);
+ expect((await order({items:[{id:1,quantity:1},{id:3,quantity:1,cardRegistration:{fullName:"Анна Иванова",birthDate:"01.01.1990",free:true}}]})).status).toBe(200);
+ expect(db.order.create.mock.calls[0][0].data).toMatchObject({ total:3700,promotionParticipation:{campaignId:"mega-december-2026",qualifyingSubtotal:4200} });
 });
