@@ -195,7 +195,7 @@ export async function GET(
         oneCId: order.customer.oneCId ?? null,
         // price type of this order (the customer may have switched since)
         priceType: order.priceType ?? order.customer.priceType,
-        canPurchaseCard: order.customer.priceType === "retail" && !cardGivesDiscount(order.customer),
+        canPurchaseCard: ["retail", "discount"].includes(order.customer.priceType ?? "") && !cardGivesDiscount(order.customer),
         // the prices of this order («Опт»: by the order sum — discount / wholesale / big wholesale)
         priceTier: orderTier(order),
       },

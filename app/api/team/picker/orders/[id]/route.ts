@@ -96,7 +96,7 @@ export async function GET(
       createdAt: order.createdAt.toISOString(),
       pickerId: order.pickerId ?? null,
       picker: order.picker ?? null,
-      customer: { companyName: order.customer?.companyName ?? null, name: order.customer?.name ?? null, phone: order.customer?.phone ?? null, priceType: order.customer?.priceType, canPurchaseCard: order.customer?.priceType === "retail" && !cardGivesDiscount(order.customer) },
+      customer: { companyName: order.customer?.companyName ?? null, name: order.customer?.name ?? null, phone: order.customer?.phone ?? null, priceType: order.customer?.priceType, canPurchaseCard: ["retail", "discount"].includes(order.customer?.priceType ?? "") && !cardGivesDiscount(order.customer) },
       // the customer's prices: what «Добавить товар» in the picking shows first
       priceType: order.customer?.priceType ?? null,
       // wholesale: the picker chooses the warehouse of each line — 1С gets two documents
