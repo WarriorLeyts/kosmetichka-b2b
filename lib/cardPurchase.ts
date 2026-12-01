@@ -1,7 +1,7 @@
 /** Shared rules for a paid card. The catalogue product supplies the real 1С GUID. */
 export const CARD_PRICE = 990;
 export const CARD_PRODUCT_NAME = "Карта Косметичка";
-export type CardRegistration = { fullName: string; birthDate: string };
+export type CardRegistration = { fullName: string; birthDate: string; free?: true };
 export function isCardProduct(p: { name?: string; guid?: string | null }): boolean {
   const guid = process.env.LOYALTY_CARD_PRODUCT_GUID;
   return guid ? p.guid === guid : p.name?.trim().toLocaleLowerCase("ru") === CARD_PRODUCT_NAME.toLocaleLowerCase("ru");
@@ -16,8 +16,8 @@ export function cardRegistration(raw: unknown, now = new Date()): CardRegistrati
   const [day, month, year] = m.slice(1).map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || year < now.getUTCFullYear() - 120 || date > now) throw new Error("Проверьте дату рождения");
-  return { fullName, birthDate };
+  return { fullName, birthDate, ...(r.free === true ? { free: true as const } : {}) };
 }
-export function cardOrderComment(registration: CardRegistration, phone: string): string {
-  return `Оформить скидочную карту «Косметичка» — ${CARD_PRICE} ₽. ФИО: ${registration.fullName}. Дата рождения: ${registration.birthDate}. Телефон: ${phone}.`;
+export function cardOrderComment(registration: CardRegistration, phone: string, price = CARD_PRICE): string {
+  return `Оформить скидочную карту «Косметичка» — ${price} ₽${price === 0 ? " (бесплатно по акции)" : ""}. ФИО: ${registration.fullName}. Дата рождения: ${registration.birthDate}. Телефон: ${phone}.`;
 }

@@ -1,4 +1,5 @@
 vi.mock("@/lib/brandVisibility", () => ({ visibleBrandsWhere: async () => ({}) }));
+const policy = vi.hoisted(() => ({ value: null as import("@/lib/campaign").Campaign | null }));
 import { LEGACY_CAMPAIGN } from "@/lib/campaign";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +19,7 @@ const request = (extra = {}) => new Request("https://example.test/api/checkout/c
   method: "POST", body: JSON.stringify({ items: [{ id: 1, quantity: 100 }, { id: 2, quantity: 100 }], ...extra }),
 });
 beforeEach(() => {
+  policy.value = null;
   vi.clearAllMocks();
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-15T12:00:00+03:00"));
   checkoutCalcLimiter.reset("checkout:1");
@@ -93,7 +95,7 @@ describe("restored retail bonus spending", () => {
   });
 });
 
-vi.mock("@/lib/campaignSettings", () => ({ getCampaign: async () => LEGACY_CAMPAIGN }));
+vi.mock("@/lib/campaignSettings", () => ({ getCampaign: async () => policy.value ?? LEGACY_CAMPAIGN }));
 
 it("returns the exact assortment product to fix, without calculating bonuses or accepting an unspecified kind", async () => {
   db.product.findMany.mockResolvedValue([{ ...product(1, { retail: 1000, wholesale: 900 }), name: "Парфюм Люкс", assortmentEnabled: true, variants: [{ id: 7, name: "Роза", available: true, image: { path: "rose.jpg" } }] }]);
@@ -101,4 +103,23 @@ it("returns the exact assortment product to fix, without calculating bonuses or 
   expect(res.status).toBe(400);
   expect(await res.json()).toMatchObject({ code: "assortment_selection_required", productId: 1, error: expect.stringContaining("без выбранного вида") });
   expect(loyalty.calcLoyalty).not.toHaveBeenCalled();
+});
+
+describe("December auto-card quote", () => {
+ beforeEach(() => {
+   policy.value = { ...LEGACY_CAMPAIGN, startsAt: "2026-12-01T00:00:00+03:00", endsAt: "2027-01-01T00:00:00+03:00", freeCardMin: 3990 };
+   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T12:00:00+03:00"));
+   db.customer.findUnique.mockResolvedValue({ id: 1, priceType: "retail", phone: "89991234567", loyaltyCard: null });
+   db.product.findMany.mockResolvedValue([product(1, { retail: 4200, discount: 3700 }), { ...product(3, { retail: 990 }), name: "Карта Косметичка", stock: 0 }]);
+ });
+ it("quotes incomplete owner fields at zero; goods are already discounted below the qualifying threshold", async () => {
+   const res = await POST(request({ items: [{ id: 1, quantity: 1 }, { id: 3, quantity: 1, cardRegistration: { fullName: "", birthDate: "", free: true } }] }));
+   expect(res.status).toBe(200);
+   expect(await res.json()).toMatchObject({ total: 3700, priceTier: "discount", cardOffer: { eligible: true, qualifyingSubtotal: 4200, cardPrice: 0 } });
+   expect(loyalty.calcLoyalty).not.toHaveBeenCalled();
+ });
+ it("offers the gift before it is added, without discounting the goods early", async () => {
+   const res = await POST(request({ items: [{ id: 1, quantity: 1 }] }));
+   expect(await res.json()).toMatchObject({ total: 4200, cardOffer: { eligible: true, cardPrice: 0 } });
+ });
 });

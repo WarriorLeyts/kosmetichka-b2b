@@ -10,6 +10,7 @@ import { priceOrder, loyaltyLines } from "@/lib/orderPricing";
 import { BONUS_SPEND_FORBIDDEN, calcLoyalty, canSpendBonuses, maxmaConfigured, maxmaPhone, type LoyaltyResult } from "@/lib/maxma";
 import { PROMO_NOT_FOR_ITEMS } from "@/lib/promo";
 import { minOrderFor } from "@/lib/pricing";
+import { freeCardErrorDetails, type freeCardOffer } from "@/lib/freeCardPromotion";
 
 // POST /api/checkout/calc { items: [{ id, quantity, variantName? }], promocode?, applyBonuses? }
 // Prices the cart like POST /api/orders and asks MAXMA (one v2/calculate-purchase) for the
@@ -54,17 +55,20 @@ export async function POST(request: Request) {
   let lines;
   let pricing;
   let campaignName;
+  let cardOffer: ReturnType<typeof freeCardOffer> | undefined;
   try {
-    const priced = await priceOrder(pricingCustomer(customer, request), items);
+    const priced = await priceOrder(pricingCustomer(customer, request), items, { allowPendingCardRegistration: true });
+    cardOffer = priced.cardOffer;
     if (priced.lines.some((l) => isCardProduct({ name: l.productName, guid: l.sku })) && !maxmaPhone(customer.phone ?? "")) throw new Error("Для оформления карты укажите российский телефон в профиле");
     pricing = priced.pricing;
     campaignName = priced.campaign.name;
     lines = loyaltyLines(priced.lines, pricing).filter((l) => !isCardProduct({ name: l.productName, guid: l.sku }));
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Не удалось рассчитать корзину", ...assortmentSelectionDetails(e) }, { status: 400 });
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Не удалось рассчитать корзину", ...assortmentSelectionDetails(e), ...freeCardErrorDetails(e) }, { status: 400 });
   }
   const subtotal = pricing.subtotal;
   const automatic = {
+    cardOffer,
     priceTier: pricing.tier,
     wholesalePromo: pricing.percent > 0 ? {
       name: campaignName, percent: pricing.percent,

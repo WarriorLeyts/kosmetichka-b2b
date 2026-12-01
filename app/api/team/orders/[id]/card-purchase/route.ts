@@ -2,7 +2,17 @@ import { NextResponse } from "next/server";
 import { requireStaff, ADMIN_MANAGER } from "../../../_auth";
 import { staffSeesOrder } from "@/lib/staffScope";
 import { lockedByOrderId } from "@/lib/orderLock";
-import { CardPurchaseError, purchaseAssemblyCard } from "@/lib/assemblyCardPurchase";
+import { CardPurchaseError, purchaseAssemblyCard, assemblyCardOffer } from "@/lib/assemblyCardPurchase";
+
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireStaff(ADMIN_MANAGER);
+  if (!auth.ok) return auth.response;
+  const id = Number((await context.params).id);
+  if (!Number.isSafeInteger(id) || id <= 0) return NextResponse.json({ error: "Неверный id" }, { status: 400 });
+  if (!await staffSeesOrder(auth.session, id)) return NextResponse.json({ error: "Заказ не найден" }, { status: 404 });
+  try { return NextResponse.json(await assemblyCardOffer(id), { headers: { "Cache-Control": "no-store" } }); }
+  catch (e) { return NextResponse.json({ error: e instanceof CardPurchaseError ? e.message : "Не удалось проверить условия карты" }, { status: e instanceof CardPurchaseError ? e.status : 503 }); }
+}
 
 export const POST = lockedByOrderId(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(ADMIN_MANAGER);

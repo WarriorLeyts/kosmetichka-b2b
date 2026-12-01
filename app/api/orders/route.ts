@@ -1,5 +1,6 @@
 import { assortmentSelectionDetails } from "@/lib/assortmentSelection";
 import { cardOrderComment, cardRegistration, isCardProduct } from "@/lib/cardPurchase";
+import { freeCardErrorDetails } from "@/lib/freeCardPromotion";
 import { maxmaPhone } from "@/lib/maxma";
 import { cookies } from "next/headers";
 import { bonusSpendOff, pricingCustomer } from "@/lib/siteMode";
@@ -137,7 +138,7 @@ async function createOrder(request: Request) {
   } catch (error) {
     console.error(error);
     const message = error instanceof Error ? error.message : "Не удалось создать заказ";
-    return NextResponse.json({ error: message, ...assortmentSelectionDetails(error) }, { status: 400 });
+    return NextResponse.json({ error: message, ...assortmentSelectionDetails(error), ...freeCardErrorDetails(error) }, { status: 400 });
   }
 
   // no minimum order: «Опт» gets the price by the order sum (discount → wholesale → big wholesale)
@@ -150,7 +151,7 @@ async function createOrder(request: Request) {
   const registration = cardLine ? cardRegistration(items.find((i: { id: number }) => Number(i.id) === cardLine.productId)?.cardRegistration) : null;
   const cardPhone = registration ? maxmaPhone(customer.phone ?? "") : null;
   if (registration && !cardPhone) return NextResponse.json({ error: "Для оформления карты укажите российский телефон в профиле" }, { status: 400 });
-  const orderComment = [typeof comment === "string" ? comment.slice(0, 2000) : "", registration ? cardOrderComment(registration, cardPhone!) : ""].filter(Boolean).join("\n");
+  const orderComment = [typeof comment === "string" ? comment.slice(0, 2000) : "", registration ? cardOrderComment(registration, cardPhone!, cardLine!.price) : ""].filter(Boolean).join("\n");
   const netLines = loyaltyLines(lines, pricing).filter((l) => !isCardProduct({ name: l.productName, guid: l.sku }));
   let calc: LoyaltyResult | null = null;
   if ((promoCode || hasCard) && netLines.length) {

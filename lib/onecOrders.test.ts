@@ -65,3 +65,10 @@ it("keeps an unpriced franchise line in the 1C document for manager pricing", ()
   expect(body.Запасы).toHaveLength(1);
   expect(body.Запасы[0]).toMatchObject({ Номенклатура: "p", Количество: 3, Цена: 0, Сумма: 0 });
 });
+
+it("exports the real gift-card SKU at zero with the discounted goods", () => {
+  const body = buildOrderBody({ id: 1000, createdAt: new Date(), customer: { priceType: "retail" }, items: [{ guid: "goods-guid", quantity: 1, price: 3700, total: 3700 }, { guid: "real-card-guid", quantity: 1, price: 0, total: 0 }] }, { template: { Организация_Key: "org", Запасы: [{}] }, counterpartyRef: "cp", contractRef: "ct", units: new Map() });
+  expect(body.Запасы).toHaveLength(2);
+  expect(body.Запасы[1]).toMatchObject({ Номенклатура: "real-card-guid", Количество: 1, Цена: 0, Сумма: 0 });
+  expect(body.СуммаДокумента).toBe(3700);
+});

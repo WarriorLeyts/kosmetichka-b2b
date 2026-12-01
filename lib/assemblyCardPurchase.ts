@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
-import { CARD_PRICE, CARD_PRODUCT_NAME, cardOrderComment, cardRegistration, isCardProduct } from "./cardPurchase";
+import { CARD_PRODUCT_NAME, cardOrderComment, cardRegistration, isCardProduct } from "./cardPurchase";
 import { findCardCatalogProduct } from "./cardCatalog";
 import { getCampaign } from "./campaignSettings";
 import { withFlatPrices } from "./utils";
@@ -9,9 +9,26 @@ import { calcLoyalty, maxmaConfigured, maxmaPhone, setOrderQuery, type LoyaltyRe
 import { cardGivesDiscount } from "./discountCardRule";
 import { runOrderMaxmaTasks } from "./maxmaQueue";
 import { logOrderChanges } from "./orderChanges";
+import { freeCardOffer } from "./freeCardPromotion";
 
 export class CardPurchaseError extends Error {
   constructor(message: string, public status = 400) { super(message); }
+}
+/** Read-only price quote; the purchase re-checks it under the existing order lock. */
+export async function assemblyCardOffer(orderId: number) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true, customer: true } });
+  if (!order) throw new CardPurchaseError("Заказ не найден", 404);
+  if (order.status !== "assembly" || order.oneCExportedAt || order.oneCSendingAt || order.oneCRef || order.oneCStockRef) throw new CardPurchaseError("Карту можно добавить только во время сборки, до передачи заказа в 1С.", 409);
+  if (!["retail", "discount"].includes(order.customer.priceType ?? "") || cardGivesDiscount(order.customer)) throw new CardPurchaseError("Карта доступна розничному клиенту без скидочной карты.", 409);
+  const campaign = await getCampaign();
+  const products = await prisma.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, guid: true, name: true, prices: { select: { priceType: true, price: true } } } });
+  const byId = new Map(products.map(p => [p.id, p]));
+  const goods = order.items.map(i => {
+    const product = byId.get(i.productId);
+    if (!product) throw new CardPurchaseError("Не удалось проверить актуальные цены. Обновите заказ.", 409);
+    return { ...withFlatPrices(product, campaign), quantity: i.quantity };
+  });
+  return freeCardOffer(goods, order.customer, campaign);
 }
 /** Called under the existing order lock. Purchase only: issuance/linking is done by the cashier. */
 export async function purchaseAssemblyCard(orderId: number, rawRegistration: unknown, staff: { id: number; login: string }) {
@@ -28,6 +45,9 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
   const campaign = await getCampaign();
   const products = await prisma.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, guid: true, prices: { select: { priceType: true, price: true } } } });
   const byId = new Map(products.map(p => [p.id, p]));
+  const offer = freeCardOffer(order.items.map(i => ({ ...withFlatPrices(byId.get(i.productId) ?? { prices: [] }, campaign), quantity: i.quantity })), customer, campaign);
+  const cardPrice = offer.cardPrice;
+  if (registration.free && !offer.eligible) throw new CardPurchaseError("Бесплатная карта больше недоступна для этой суммы или акция закончилась. Обновите условия перед добавлением карты.", 409);
   const lines = order.items.map(i => {
     const product = byId.get(i.productId);
     if (!product) throw new CardPurchaseError(`Не удалось найти актуальную цену товара «${i.productName}». Заказ не изменён.`, 409);
@@ -47,9 +67,9 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
   const applied = bonusLines.reduce((s, n) => s + n, 0);
   const collected = calc?.bonuses?.collected ?? 0;
   const discount = discounts.reduce((s, n) => s + n, 0);
-  const total = CARD_PRICE + lines.reduce((s, l) => s + l.total, 0) - discount - applied;
-  if (!Number.isSafeInteger(total) || total < CARD_PRICE) throw new CardPurchaseError("Не удалось проверить итог заказа. Заказ не изменён.", 409);
-  const comment = [order.comment, cardOrderComment(registration, phone)].filter(Boolean).join("\n");
+  const total = cardPrice + lines.reduce((s, l) => s + l.total, 0) - discount - applied;
+  if (!Number.isSafeInteger(total) || total < cardPrice) throw new CardPurchaseError("Не удалось проверить итог заказа. Заказ не изменён.", 409);
+  const comment = [order.comment, cardOrderComment(registration, phone, cardPrice)].filter(Boolean).join("\n");
   await prisma.$transaction(async tx => {
     // Lock the account too: a parallel admin/card-owner change must invalidate this calculation.
     await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${customer.id} FOR UPDATE`;
@@ -58,18 +78,18 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
     const result = await tx.order.updateMany({ where: { id: orderId, status: "assembly", updatedAt: order.updatedAt, oneCExportedAt: null, oneCSendingAt: null }, data: { total, discount, bonusesApplied: applied, bonusesCollected: collected, promoCode: promoApplied ? order.promoCode : null, priceTier: "discount", customerConfirmed: false, comment } });
     if (!result.count) throw new CardPurchaseError("Заказ изменился. Обновите его и повторите действие.", 409);
     for (let i = 0; i < order.items.length; i++) await tx.orderItem.update({ where: { id: order.items[i].id }, data: { price: lines[i].price, total: lines[i].total, discount: discounts[i], bonusDiscount: bonusLines[i] } });
-    await tx.orderItem.create({ data: { orderId, productId: cardProduct.id, productName: CARD_PRODUCT_NAME, quantity: 1, price: CARD_PRICE, total: CARD_PRICE } });
+    await tx.orderItem.create({ data: { orderId, productId: cardProduct.id, productName: CARD_PRODUCT_NAME, quantity: 1, price: cardPrice, total: cardPrice } });
     await tx.customer.update({ where: { id: customer.id }, data: { loyaltyAutoLinkDisabled: false } });
     // Store the external sync task with the prices, so no committed change loses its MAXMA update.
     if (maxmaConfigured() && (promoApplied || applied > 0 || collected > 0)) await tx.maxmaTask.create({ data: { orderId, action: "set", payload: setOrderQuery(lines, { customer, promocode: promoApplied ? order.promoCode : null, applyBonuses: applied }) as unknown as Prisma.InputJsonValue } });
     else if (maxmaConfigured() && (order.promoCode || order.bonusesApplied > 0 || order.bonusesCollected > 0)) await tx.maxmaTask.create({ data: { orderId, action: "cancel" } });
-    await tx.adminAuditLog.create({ data: { userId: staff.id, userName: staff.login, action: "order.card-purchase", entity: "order", entityId: String(orderId), summary: "Добавлена покупка карты «Косметичка» и пересчитан заказ", before: { total: order.total, priceTier: order.priceTier }, after: { total, priceTier: "discount", cardPrice: CARD_PRICE } } });
-    await tx.orderMessage.create({ data: { orderId, source: "customer", userId: staff.id, isFromPicker: true, text: `Добавлена карта «Косметичка» за ${CARD_PRICE} ₽. Товары пересчитаны по скидочным ценам. Было: ${order.total} ₽. Стало с картой: ${total} ₽.` } });
+    await tx.adminAuditLog.create({ data: { userId: staff.id, userName: staff.login, action: "order.card-purchase", entity: "order", entityId: String(orderId), summary: "Добавлена карта «Косметичка» и пересчитан заказ", before: { total: order.total, priceTier: order.priceTier }, after: { total, priceTier: "discount", cardPrice } } });
+    await tx.orderMessage.create({ data: { orderId, source: "customer", userId: staff.id, isFromPicker: true, text: `Добавлена карта «Косметичка» ${cardPrice === 0 ? "бесплатно по акции" : `за ${cardPrice} ₽`}. Товары пересчитаны по скидочным ценам. Было: ${order.total} ₽. Стало с картой: ${total} ₽.` } });
   }, { timeout: 10000 });
   try {
     const after = await prisma.orderItem.findMany({ where: { orderId } });
     await logOrderChanges(orderId, "staff", staff.login, order.items, after);
   } catch { console.warn("[assembly-card] Could not append line change history; purchase is committed"); }
   void runOrderMaxmaTasks(orderId).catch(() => {});
-  return { ok: true, previousTotal: order.total, total, cardPrice: CARD_PRICE, ...(order.promoCode && !promoApplied ? { warning: "Промокод больше не подходит к пересчитанному заказу и снят." } : {}) };
+  return { ok: true, previousTotal: order.total, total, cardPrice, ...(order.promoCode && !promoApplied ? { warning: "Промокод больше не подходит к пересчитанному заказу и снят." } : {}) };
 }

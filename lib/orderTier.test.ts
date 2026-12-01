@@ -76,3 +76,10 @@ describe("a purchased card is removed", () => {
   expect(await repriceOrder(9)).toBeNull();expect(db.orderItem.update).not.toHaveBeenCalled();expect(db.order.update).toHaveBeenCalledWith({where:{id:9},data:{comment:null}});
  });
 });
+
+it("never turns an accepted free card into a paid card after campaign expiry", async () => {
+ db.product.findMany.mockResolvedValue([{ id: 5, prices }, { id: 99, name: "Карта Косметичка", prices: [{ priceType: "retail", price: 990 }] }]);
+ db.order.findUnique.mockResolvedValue(order(2, { priceType: "retail", priceTier: "retail", customer: { priceType: "retail" }, items: [{ id: 1, productId: 5, quantity: 2, price: 1120 }, { id: 2, productId: 99, productName: "Карта Косметичка", quantity: 1, price: 0 }] }));
+ expect(await repriceOrder(9)).toMatchObject({ to: "discount" });
+ expect(db.orderItem.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { price: 0, total: 0 } });
+});

@@ -30,6 +30,7 @@ const link = z
 
 export const campaignPricingSchema = z.object({
   usePromoPrices: z.boolean(),
+  freeCardMin: z.number().int().min(1).max(100000000).nullable().optional(),
   wholesaleMin: z.number().int().min(1).max(100000000),
   bigWholesaleMin: z.number().int().min(1).max(100000000),
   discountSteps: z.array(z.object({ from: z.number().int().min(1).max(100000000), percent: z.number().min(0.01).max(100) })).max(10),
