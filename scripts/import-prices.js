@@ -10,7 +10,8 @@ import fs from "fs";
 import nodePath from "path";
 import { normalizePriceType } from "./price-types.js";
 import { campaignFromSettings, preserveCampaignPrices } from "./campaign-policy.js";
-import { planPriceImport } from "./promo-price-import.js";
+import { planPriceImport, PROMO_SELECTION_KEY, readPromoPriceSelection } from "./promo-price-import.js";
+import { withPriceImportLock } from "./price-import-lock.js";
 import { hideMissing, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
@@ -256,6 +257,7 @@ async function main() {
   // Read the same pricing window as the site. A normal exchange must not cancel a running campaign.
   const promoSettings = await prisma.cmsSetting.findUnique({ where: { key: "promo" }, select: { value: true } });
   const campaign = campaignFromSettings(promoSettings?.value);
+  const selection = readPromoPriceSelection((await prisma.cmsSetting.findUnique({ where: { key: PROMO_SELECTION_KEY }, select: { value: true } }))?.value);
 
   // Обрабатываем предложения
   const cameIntoStock = [];
@@ -285,7 +287,7 @@ async function main() {
       const price = toKopecks(item.ЦенаЗаЕдиницу);
       incomingPrices.push({ priceType, price });
     }
-    const plan = planPriceImport(product.prices, incomingPrices, { full, preserve: preserveCampaignPrices(campaign) });
+    const plan = planPriceImport(product.prices, incomingPrices, { full, preserve: preserveCampaignPrices(campaign), selection, productGuid });
     retainedCampaignPrices += plan.retained;
     for (const { priceType, price } of plan.upserts) {
       // an old value with a float tail (145.94999…) is rewritten once, rounded
@@ -353,8 +355,8 @@ async function main() {
   await sendWishlistNotifications([...watchedIds]);
 }
 
-main()
-  .catch(console.error)
+withPriceImportLock(main)
+  .catch(error => { console.error(error); process.exitCode = 1; })
   .finally(async () => {
     await prisma.$disconnect();
   });

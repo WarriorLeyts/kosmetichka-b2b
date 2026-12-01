@@ -57,7 +57,7 @@ describe("promotion filter combined with catalog filters",()=>{
       const where=db.product.groupBy.mock.calls.at(-1)![0].where;
       expect(where.hidden).toBe(false);
       expect(where.AND).toHaveLength(3);
-      expect(where.AND[2]).toEqual({prices:{some:{priceType:{in:["promo_retail"]},price:{gt:0}}}});
+      expect(where.AND[2]).toEqual({prices:{some:{priceType:{in:["promo_retail","promo_discount"]},price:{gt:0}}}});
     }finally{clock.mockRestore();}
   });
 });
