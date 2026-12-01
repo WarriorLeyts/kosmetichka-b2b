@@ -57,3 +57,8 @@ it("keeps franchise snapshots only for a currently authorized franchise customer
   await put({ items: [{ id: 5, cartKey: "5", quantity: 2, franchisePrice: 15, regularPrices: { franchisePrice: 15 } }] });
   expect(saved()[0].franchisePrice).toBe(15);
 });
+
+it("keeps unfinished automatic gift registration for resuming checkout", async () => {
+ await put({ items: [{ id: 99, cartKey: "99", quantity: 1, name: "Карта Косметичка", retailPrice: 0, cardRegistration: { fullName: "Анна Иванова", birthDate: "", free: true } }] });
+ expect(saved()[0].cardRegistration).toEqual({ fullName: "Анна Иванова", birthDate: "", free: true });
+});

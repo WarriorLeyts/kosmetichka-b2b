@@ -9,6 +9,8 @@ export type Campaign = {
   wholesaleMin: number;
   bigWholesaleMin: number;
   discountSteps: { from: number; percent: number }[];
+  /** Free discount card during this campaign only; merchandise before card repricing must exceed it. */
+  freeCardMin?: number | null;
 };
 /** Compatibility only: preserves the already running promotion until the first publication. */
 export const LEGACY_CAMPAIGN: Campaign = fallbackCampaign;

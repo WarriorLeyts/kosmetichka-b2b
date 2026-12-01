@@ -24,7 +24,7 @@ function cleanLine(raw: unknown): Record<string, unknown> | null {
   if (l.brand && typeof l.brand === "object" && typeof (l.brand as { name?: unknown }).name === "string") out.brand = { name: String((l.brand as { name: string }).name).slice(0, 200) };
   if (l.cardRegistration && typeof l.cardRegistration === "object") {
     const r = l.cardRegistration as Record<string, unknown>;
-    if (typeof r.fullName === "string" && typeof r.birthDate === "string") out.cardRegistration = { fullName: r.fullName.slice(0, 200), birthDate: r.birthDate.slice(0, 10) };
+    if (typeof r.fullName === "string" && typeof r.birthDate === "string") out.cardRegistration = { fullName: r.fullName.slice(0, 200), birthDate: r.birthDate.slice(0, 10), ...(r.free === true ? { free: true } : {}) };
   }
   return { ...out, ...cleanPromoSnapshot(l) };
 }

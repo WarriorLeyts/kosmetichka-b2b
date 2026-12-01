@@ -8,6 +8,7 @@ import { CARD_PRICE, CARD_PRODUCT_NAME, cardRegistration, isCardProduct } from "
 import { prisma } from "@/lib/prisma";
 import { calculateCart, priceFor, type PriceType, type CartPricing } from "@/lib/pricing";
 import { customerStock, withFlatPrices } from "@/lib/utils";
+import { freeCardOffer, FreeCardUnavailableError } from "./freeCardPromotion";
 
 /** the most pieces of one product in an order line */
 export const MAX_LINE_QTY = 9999;
@@ -16,7 +17,7 @@ export const MAX_LINE_QTY = 9999;
 export type OrderItemInput = {
   id: number | string;
   quantity: number | string;
-  cardRegistration?: { fullName: string; birthDate: string };
+  cardRegistration?: { fullName: string; birthDate: string; free?: true };
   variantId?: number;
   variantName?: string | null;
   variantImageUrl?: string | null;
@@ -62,8 +63,9 @@ export function loyaltyLines(lines: PricedLine[], pricing: CartPricing): PricedL
 export async function priceOrder(
   customer: { priceType?: string | null },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  items: any[]
-): Promise<{ lines: PricedLine[]; tier: PriceType; pricing: CartPricing; campaign: Campaign }> {
+  items: any[],
+  options: { allowPendingCardRegistration?: boolean } = {}
+): Promise<{ lines: PricedLine[]; tier: PriceType; pricing: CartPricing; campaign: Campaign; cardOffer: ReturnType<typeof freeCardOffer> }> {
   const campaign = await getCampaign();
   const now = Date.now();
   const productIds: number[] = items.map((item) => Number(item.id));
@@ -80,12 +82,11 @@ export async function priceOrder(
   if (cardInputs.length) {
     if (customer.priceType !== "retail") throw new Error("Оформление карты доступно розничным клиентам без скидочной карты");
     if (cardInputs.length !== 1 || Number(cardInputs[0].quantity) !== 1 || cardInputs[0].variantName) throw new Error("В заказ можно добавить только одну карту");
-    cardRegistration(cardInputs[0].cardRegistration);
   }
 
 
   // Build flat product representations for effectivePriceType calculation
-  const cartForPricing = items.map((item) => {
+  let cartForPricing = items.map((item) => {
     const product = productById.get(Number(item.id));
     return {
       ...withFlatPrices(product ?? { prices: [] }, campaign, customer.priceType === "franchise"),
@@ -93,6 +94,21 @@ export async function priceOrder(
       quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
     };
   });
+  const cardOffer = freeCardOffer(cartForPricing, customer, campaign, now);
+  if (cardInputs.length) {
+    const raw = cardInputs[0].cardRegistration;
+    if (raw?.free === true && !cardOffer.eligible) throw new FreeCardUnavailableError();
+    if (options.allowPendingCardRegistration) {
+      if (!raw || typeof raw.fullName !== "string" || typeof raw.birthDate !== "string") throw new Error("Укажите данные владельца карты");
+    } else cardRegistration(raw);
+    cartForPricing = cartForPricing.map((item, index) => {
+      const product = productById.get(Number(items[index].id));
+      if (!product || !isCardProduct(product)) return item;
+      const price = cardOffer.cardPrice;
+      return { ...item, retailPrice: price, discountPrice: price, wholesalePrice: price, bigWholesalePrice: price,
+        regularPrices: { retailPrice: price, discountPrice: price, wholesalePrice: price, bigWholesalePrice: price } };
+    });
+  }
 
   // «Опт»: the price by the order sum (5 000 / 50 000 ₽); the other types: the customer's own
   const pricing = calculateCart(cartForPricing, cardInputs.length ? { ...customer, priceType: "discount" } : customer, now, campaign);
@@ -112,8 +128,8 @@ export async function priceOrder(
     }
 
     // as in priceFor(): a missing / zero price falls back — big wholesale → wholesale → retail
-    const price = isCardProduct(product) ? CARD_PRICE : priceFor(cartForPricing[index], appliedPriceType, now, campaign);
-    if (price <= 0 && appliedPriceType !== "franchise") {
+    const price = isCardProduct(product) ? cardOffer.cardPrice : priceFor(cartForPricing[index], appliedPriceType, now, campaign);
+    if (price <= 0 && appliedPriceType !== "franchise" && !isCardProduct(product)) {
       throw new Error(`Цена для товара «${product.name}» не найдена. Обратитесь к менеджеру.`);
     }
     const quantity = Math.floor(Number(item.quantity));
@@ -153,7 +169,7 @@ export async function priceOrder(
 
     return {
       productId: product.id,
-      productName: product.name,
+      productName: isCardProduct(product) ? CARD_PRODUCT_NAME : product.name,
       barcode: product.barcode || null,
       quantity,
       price,
@@ -163,7 +179,7 @@ export async function priceOrder(
       sku: product.guid || String(product.id),
     };
   });
-  return { lines, tier: appliedPriceType, pricing, campaign };
+  return { lines, tier: appliedPriceType, pricing, campaign, cardOffer };
 }
 
 /**

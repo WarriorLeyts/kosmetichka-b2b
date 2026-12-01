@@ -30,6 +30,9 @@ export function PricingEditor({ p, set, canEdit, onVerified }: { p: PromoSetting
       <p className="text-sm text-neutral-500">Эти условия и оформление работают по общим датам. После окончания возвращаются обычные цены, опт от 5 000 ₽ и крупный опт от 50 000 ₽.</p>
       <fieldset disabled={!canEdit} className="space-y-4">
         <Toggle checked={pricing.usePromoPrices} onChange={v => patch({ usePromoPrices: v })} label="Применять акционные цены из 1С" />
+        <Toggle checked={Boolean(pricing.freeCardMin)} onChange={v => patch({ freeCardMin: v ? 3990 : null })} label="Бесплатная скидочная карта розничным клиентам без карты" />
+        {pricing.freeCardMin ? <Field label="Сумма товаров должна быть больше, ₽"><Input type="number" min={1} value={pricing.freeCardMin} onChange={e => patch({ freeCardMin: Number(e.target.value) })} /></Field> : null}
+        <p className="text-xs text-neutral-500">Бесплатная карта действует по датам акции. Порог считается без самой карты, по ценам до пересчёта по карте. Снижение суммы после пересчёта не отменяет подарок.</p>
         <p className="text-xs text-neutral-500">В 1С заполните цены «Акция Розница», «Акция Опт», «Акция Крупный опт» и выгрузите их на сайт. Если акционной цены нет, применяется обычная. Дополнительная скидка на акционные цены не начисляется.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Опт от, ₽"><Input type="number" min={1} value={pricing.wholesaleMin} onChange={e => patch({ wholesaleMin: Number(e.target.value) })} /></Field>

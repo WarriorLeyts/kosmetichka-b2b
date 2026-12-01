@@ -62,7 +62,7 @@ export async function repriceOrder(orderId: number): Promise<{ from: PriceType; 
   await prisma.$transaction([
     ...order.items.map((i) => {
       const f = flat.get(i.productId);
-      const price = retailPurchase && (cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME) ? CARD_PRICE : f ? Math.round(priceFor(f, to, Date.now(), campaign)) || i.price : i.price;
+      const price = retailPurchase && (cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME) ? i.price === 0 ? 0 : CARD_PRICE : f ? Math.round(priceFor(f, to, Date.now(), campaign)) || i.price : i.price;
       return prisma.orderItem.update({ where: { id: i.id }, data: { price, total: price * i.quantity } });
     }),
     prisma.order.update({ where: { id: orderId }, data: { priceTier: to, ...(retailPurchase && !hasPurchase ? { comment: order.comment?.split("\n").filter(line => !line.startsWith(registrationPrefix)).join("\n") || null } : {}) } }),

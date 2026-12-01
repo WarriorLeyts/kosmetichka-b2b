@@ -1,4 +1,5 @@
 vi.mock("@/lib/brandVisibility", () => ({ visibleBrandsWhere: async () => ({}) }));
+const policy = vi.hoisted(() => ({ value: null as import("@/lib/campaign").Campaign | null }));
 import { LEGACY_CAMPAIGN } from "@/lib/campaign";
 /**
  * Order scenarios end to end through POST /api/orders (DB, MAXMA, mail mocked):
@@ -62,6 +63,7 @@ const order = (body: object) =>
 let created: { data: { total: number; priceType: string; items: { create: { price: number; quantity: number }[] }; bonusesApplied?: number } } | null;
 
 beforeEach(() => {
+  policy.value = null;
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-12T12:00:00+03:00"));
   vi.clearAllMocks();
   orderCreationLimiter.reset("order:1");
@@ -381,4 +383,35 @@ describe("retail minimum after bonus reservation", () => {
   });
 });
 
-vi.mock("@/lib/campaignSettings", () => ({ getCampaign: async () => LEGACY_CAMPAIGN }));
+vi.mock("@/lib/campaignSettings", () => ({ getCampaign: async () => policy.value ?? LEGACY_CAMPAIGN }));
+
+describe("December gift card order", () => {
+ const registration = { fullName: "Анна Иванова", birthDate: "01.01.1990", free: true };
+ beforeEach(() => {
+   policy.value = { ...LEGACY_CAMPAIGN, startsAt: "2026-12-01T00:00:00+03:00", endsAt: "2027-01-01T00:00:00+03:00", freeCardMin: 3990 };
+   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T12:00:00+03:00"));
+   db.customer.findUnique.mockResolvedValue(customer("retail"));
+   db.product.findMany.mockResolvedValue([product(1, { retail: 4200, discount: 3700 }), { ...product(3, { retail: 990 }), name: "Карта Косметичка", stock: 0 }]);
+ });
+ const items = (reg = registration) => [{ id: 1, quantity: 1 }, { id: 3, quantity: 1, cardRegistration: reg }];
+ it("keeps qualification at 4200 before repricing to 3700, saves one real zero-priced card without issuing it", async () => {
+   expect((await order({ items: items() })).status).toBe(200);
+   expect(created?.data.total).toBe(3700);
+   expect(created?.data.items.create).toHaveLength(2);
+   expect(created?.data.items.create[1]).toMatchObject({ price: 0, quantity: 1 });
+   expect(db.order.create.mock.calls[0][0].data.comment).toContain("0 ₽ (бесплатно по акции)");
+   expect(db.customer.update).not.toHaveBeenCalled();
+ });
+ it.each(["boundary", "expired", "disabled"])("rejects stale/forged free claims (%s) instead of silently charging 990", async reason => {
+   if (reason === "boundary") db.product.findMany.mockResolvedValue([product(1, { retail: 3990, discount: 3700 }), { ...product(3, { retail: 990 }), name: "Карта Косметичка" }]);
+   if (reason === "expired") vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-01T00:00:00+03:00"));
+   if (reason === "disabled") policy.value = { ...policy.value!, freeCardMin: null };
+   const response = await order({ items: items() });
+   expect(response.status).toBe(400); expect(await response.json()).toMatchObject({ code: "free_card_unavailable" });
+   expect(created).toBeNull();
+ });
+ it("never creates the order with unfinished owner details", async () => {
+   expect((await order({ items: items({ ...registration, birthDate: "" }) })).status).toBe(400);
+   expect(created).toBeNull();
+ });
+});
