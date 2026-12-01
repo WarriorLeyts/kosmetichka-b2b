@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "token" }) }) }));
 vi.mock("@/lib/customerAuth", () => ({ verifyCustomerToken: async () => ({ id: 1 }) }));
-const db = vi.hoisted(() => ({ customer: { findUnique: vi.fn() }, product: { findMany: vi.fn() } }));
+const db = vi.hoisted(() => ({ order: { findFirst: vi.fn(async () => null) }, customer: { findUnique: vi.fn() }, product: { findMany: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 const loyalty = vi.hoisted(() => ({ maxmaConfigured: vi.fn(() => true), calcLoyalty: vi.fn() }));
 vi.mock("@/lib/maxma", async (original) => ({ ...(await original<typeof import("@/lib/maxma")>()), ...loyalty }));

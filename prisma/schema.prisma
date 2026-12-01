@@ -342,6 +342,8 @@ model Order {
   customerId Int
   customer   Customer @relation(fields: [customerId], references: [id])
 
+  /// Frozen campaign qualification before card repricing; never a prize or spin result.
+  promotionParticipation Json?
   status  String  @default("pending")
   total   Int     @default(0)
   /// Customer's price type when the order was placed (the customer can switch it later)

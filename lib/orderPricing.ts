@@ -1,3 +1,4 @@
+import { cardPurchaseState, CardAlreadyOrderedError } from "./cardPurchaseState";
 import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
 import { visibleBrandsWhere } from "@/lib/brandVisibility";
 import { AssortmentSelectionError } from "./assortmentSelection";
@@ -43,7 +44,7 @@ export type PricedLine = {
  * Throws Error with a Russian, customer-facing message on invalid input.
  */
 export async function priceOrderItems(
-  customer: { priceType?: string | null },
+  customer: { id?: number; priceType?: string | null },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   items: any[]
 ): Promise<PricedLine[]> {
@@ -61,7 +62,7 @@ export function loyaltyLines(lines: PricedLine[], pricing: CartPricing): PricedL
 
 /** priceOrderItems + the price tier the lines got. */
 export async function priceOrder(
-  customer: { priceType?: string | null },
+  customer: { id?: number; priceType?: string | null },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   items: any[],
   options: { allowPendingCardRegistration?: boolean } = {}
@@ -94,7 +95,9 @@ export async function priceOrder(
       quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
     };
   });
-  const cardOffer = freeCardOffer(cartForPricing, customer, campaign, now);
+  const cardState = await cardPurchaseState(customer);
+  const cardOffer = { ...freeCardOffer(cartForPricing, { ...customer, ...cardState }, campaign, now), ...cardState };
+  if (cardInputs.length && !cardState.canPurchaseCard) throw new CardAlreadyOrderedError(cardState.cardPurchaseOrderId);
   if (cardInputs.length) {
     const raw = cardInputs[0].cardRegistration;
     if (raw?.free === true && !cardOffer.eligible) throw new FreeCardUnavailableError();

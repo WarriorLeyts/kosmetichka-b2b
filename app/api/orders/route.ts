@@ -1,3 +1,5 @@
+import { decemberDrawParticipation } from "@/lib/decemberDraw";
+import { assertCanPurchaseCard, CardAlreadyOrderedError, cardPurchaseErrorDetails } from "@/lib/cardPurchaseState";
 import { assortmentSelectionDetails } from "@/lib/assortmentSelection";
 import { cardOrderComment, cardRegistration, isCardProduct } from "@/lib/cardPurchase";
 import { freeCardErrorDetails } from "@/lib/freeCardPromotion";
@@ -132,13 +134,16 @@ async function createOrder(request: Request) {
   let tier: PriceType;
   let pricing: CartPricing;
   let promo: PromoResult | null = null;
+  let participation: ReturnType<typeof decemberDrawParticipation> = null;
 
   try {
-    ({ lines, tier, pricing } = await priceOrder(pricingCustomer(customer, request), items));
+    const priced = await priceOrder(pricingCustomer(customer, request), items);
+    ({ lines, tier, pricing } = priced);
+    participation = decemberDrawParticipation(customer.priceType, priced.cardOffer.qualifyingSubtotal, priced.campaign);
   } catch (error) {
     console.error(error);
     const message = error instanceof Error ? error.message : "Не удалось создать заказ";
-    return NextResponse.json({ error: message, ...assortmentSelectionDetails(error), ...freeCardErrorDetails(error) }, { status: 400 });
+    return NextResponse.json({ error: message, ...assortmentSelectionDetails(error), ...freeCardErrorDetails(error), ...cardPurchaseErrorDetails(error) }, { status: 400 });
   }
 
   // no minimum order: «Опт» gets the price by the order sum (discount → wholesale → big wholesale)
@@ -204,6 +209,7 @@ async function createOrder(request: Request) {
   const minimum = minOrderFor(customer, items, pendingPrices);
   if (finalTotal < minimum) return NextResponse.json({ error: `Минимальная сумма заказа — ${minimum.toLocaleString("ru-RU")} ₽. Добавьте товары ещё на ${Math.ceil(minimum - finalTotal).toLocaleString("ru-RU")} ₽.`, code: "minimum_order", minimum, total: finalTotal }, { status: 400 });
   const orderData = {
+    ...(participation ? { promotionParticipation: participation } : {}),
     messages: { create: { source: "customer", isFromPicker: true, automatic: true, text: orderReceiptText() } },
     customerId: Number(payload.id),
     status: "pending",
@@ -229,6 +235,11 @@ async function createOrder(request: Request) {
     try {
       order = await prisma.$transaction(
         async (tx) => {
+          if (registration) {
+            await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${customer.id} FOR UPDATE`;
+            const fresh = await tx.customer.findUnique({ where: { id: customer.id } });
+            await assertCanPurchaseCard(fresh ?? customer, tx);
+          }
           if (registration && customer.loyaltyAutoLinkDisabled) await tx.customer.update({ where: { id: customer.id }, data: { loyaltyAutoLinkDisabled: false } });
           const created = await tx.order.create({
             data: orderData,
@@ -286,6 +297,7 @@ async function createOrder(request: Request) {
           error instanceof MaxmaError ? error.detail || error.message : error
         );
       }
+      if (error instanceof CardAlreadyOrderedError) return NextResponse.json({ error: error.message, ...cardPurchaseErrorDetails(error) }, { status: 409 });
       if (reservation.failed) {
         return NextResponse.json({ error: BONUSES_UNAVAILABLE, code: BONUSES_UNAVAILABLE_CODE }, { status: 409 });
       }
@@ -295,11 +307,15 @@ async function createOrder(request: Request) {
     }
   } else {
     try {
-      order = registration && customer.loyaltyAutoLinkDisabled ? await prisma.$transaction(async tx => {
-        await tx.customer.update({ where: { id: customer.id }, data: { loyaltyAutoLinkDisabled: false } });
+      order = registration ? await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id" = ${customer.id} FOR UPDATE`;
+        const fresh = await tx.customer.findUnique({ where: { id: customer.id } });
+        await assertCanPurchaseCard(fresh ?? customer, tx);
+        if (customer.loyaltyAutoLinkDisabled) await tx.customer.update({ where: { id: customer.id }, data: { loyaltyAutoLinkDisabled: false } });
         return tx.order.create({ data: orderData });
       }) : await prisma.order.create({ data: orderData });
     } catch (error) {
+      if (error instanceof CardAlreadyOrderedError) return NextResponse.json({ error: error.message, ...cardPurchaseErrorDetails(error) }, { status: 409 });
       console.error(error);
       return NextResponse.json({ error: "Не удалось создать заказ. Попробуйте ещё раз через минуту." }, { status: 500 });
     }
