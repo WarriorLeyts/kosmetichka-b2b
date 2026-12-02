@@ -1,5 +1,6 @@
+import { refreshPerfumePromoFlags } from "./perfume-promo-policy.js";
 import { databasePoolUrl } from "./database-pool.js";
-import { brandVisibilityWhere, readHiddenBrands, catalogPhotoWhere } from "./catalog-visibility.js";
+import { brandVisibilityWhere, readHiddenBrands, catalogPhotoWhere, ANGIOPHARM_ID, angiopharmWhere } from "./catalog-visibility.js";
 import { originalPerfumeCategories, shopReserve } from "./wholesale-stock-policy.js";
 import { becameOrderable, availableForSubscriber } from "./restock-availability.js";
 import { recordRestock } from "./record-restock.js";
@@ -79,8 +80,12 @@ async function notifyRestockInApp(items) {
 async function sendWishlistNotifications(productIds) {
   if (!productIds.length) return;
 
+  const hidden = await readHiddenBrands(prisma);
   const candidates = await prisma.wishlistItem.findMany({
-    where: { productId: { in: productIds }, notified: false, product: { ...catalogPhotoWhere(), AND: [brandVisibilityWhere(await readHiddenBrands(prisma))] } },
+    where: { productId: { in: productIds }, notified: false,
+      product: { ...catalogPhotoWhere(), AND: [brandVisibilityWhere(hidden.filter(id => id !== ANGIOPHARM_ID))] },
+      ...(hidden.includes(ANGIOPHARM_ID) ? { OR: [{ product: { NOT: angiopharmWhere() } }, { customer: { angiopharmAccess: true } }] } : {}),
+    },
     include: {
       customer: { select: { id: true, email: true, name: true, priceType: true, isActive: true } },
       product:  { select: { id: true, name: true, stock: true, wholesaleStock: true, hidden: true } },
@@ -347,6 +352,7 @@ async function main() {
   // full price list: products 1C no longer offers can't be ordered (see hideMissing)
   if (full) await hideMissing(prisma, present, "остатки");
 
+  console.log("Общая акционная цена парфюма:", JSON.stringify(await refreshPerfumePromoFlags(prisma)));
   console.log("Импорт цен и остатков завершен");
 
   // Отправляем уведомления

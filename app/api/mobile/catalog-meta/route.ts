@@ -1,7 +1,9 @@
 import { catalogViewer } from "@/lib/catalogViewer";
 import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
 import { cookies } from "next/headers";
-import { visibleBrandsWhere } from "@/lib/brandVisibility";
+import { ANGIOPHARM_ID, angiopharmGranted, hiddenBrandIds } from "@/lib/brandVisibility";
+import { brandVisibilityWhere } from "@/scripts/catalog-visibility.js";
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveImageUrl } from "@/lib/image";
@@ -14,14 +16,18 @@ import { getCatalogMetaMemo, setCatalogMetaMemo } from "@/lib/catalogMetaCache";
 
 // GET /api/mobile/catalog-meta — categories + brands for the catalog filters, quick filters
 export async function GET(request: Request) {
-  const { staff: payload } = await catalogViewer(request, await cookies());
+  const { staff: payload, customer } = await catalogViewer(request, await cookies());
   const staff = ["admin", "manager"].includes(String(payload?.role ?? ""));
-  const key = staff ? "staff" : "public";
+  const granted = await angiopharmGranted(customer?.id ? Number(customer.id) : null);
+  const hidden = await hiddenBrandIds();
+  const visibility = brandVisibilityWhere(granted ? hidden.filter(id => id !== ANGIOPHARM_ID) : hidden) as Prisma.ProductWhereInput;
+  const viewerScope = customer ? `${customer.id}:${granted ? "angiopharm" : "standard"}` : staff ? `staff:${payload?.id}` : "guest";
+  const key = staff ? "staff" : customer ? `customer:${JSON.stringify(visibility)}` : "public";
   let body = getCatalogMetaMemo(key);
   if (!body) {
     const [categories, brands, s] = await Promise.all([
       prisma.category.findMany({ orderBy: { sortOrder: "asc" } }),
-      prisma.brand.findMany({ where: { products: { some: { hidden: false, ...catalogPhotoWhere(staff), AND: [await visibleBrandsWhere()] } } }, orderBy: { name: "asc" } }),
+      prisma.brand.findMany({ where: { products: { some: { hidden: false, ...catalogPhotoWhere(staff), AND: [visibility] } } }, orderBy: { name: "asc" } }),
       getCatalogSettings(),
     ]);
     const hidden = new Set(s.categories.hidden);
@@ -37,9 +43,9 @@ export async function GET(request: Request) {
     };
     setCatalogMetaMemo(body, key);
   }
-  return NextResponse.json(body, {
+  return NextResponse.json({ ...(body as object), viewerScope }, {
     headers: {
-      "Cache-Control": staff ? "private, no-store" : "public, max-age=300, stale-while-revalidate=86400",
+      "Cache-Control": (staff || customer) ? "private, no-store" : "public, max-age=300, stale-while-revalidate=86400",
       "Vary": "Cookie, X-Kosmetichka-Client",
     },
   });

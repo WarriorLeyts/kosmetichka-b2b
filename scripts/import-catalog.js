@@ -1,3 +1,4 @@
+import { refreshPerfumePromoFlags } from "./perfume-promo-policy.js";
 import { databasePoolUrl } from "./database-pool.js";
 import { persistCategoryCValues } from "./category-c-settings.js";
 import { withPriceImportLock } from "./price-import-lock.js";
@@ -227,7 +228,7 @@ async function main() {
     await hideMissing(prisma, products.filter((p) => !isDeletedIn1C(p)).map((p) => String(p.Ид)), "каталог");
   }
 
-  console.log("Обновление доступного опту остатка:", JSON.stringify(await withPriceImportLock(() => refreshWholesaleStock(prisma))));
+  console.log("Обновление доступного опту остатка:", JSON.stringify(await withPriceImportLock(async () => { const stocks = await refreshWholesaleStock(prisma); await refreshPerfumePromoFlags(prisma); return stocks; })));
   console.log("Импорт категорий, брендов и товаров завершен");
 }
 

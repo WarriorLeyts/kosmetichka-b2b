@@ -46,7 +46,7 @@ export async function GET(
   const photoStaff = ["admin", "manager"].includes(String(staff?.role ?? ""));
   const signedIn = Boolean(customer?.id) || ["admin", "manager", "picker"].includes(String(staff?.role ?? ""));
   // скрытый в админ-панели товар — только сотрудникам
-  if (!staff && (product.hidden || await brandProductExcluded(product))) {
+  if (!staff && (product.hidden || await brandProductExcluded(product, customer?.id ? Number(customer.id) : null))) {
     return productJson({ error: "Товар не найден — возможно, его убрали из каталога" }, { status: 404 });
   }
   const photoMissing = !hasCatalogPhoto(product);
@@ -62,7 +62,7 @@ export async function GET(
     ? (await prisma.customer.findUnique({ where: { id: Number(customer.id) }, select: { priceType: true } }))?.priceType ?? null
     : null;
   // «Новинка» / «Снова в наличии» (lib/arrivals.ts) — as on the catalog card
-  const flatWithLabels = withArrivalLabel(withFlatPrices(product, await getCampaign(), priceType === "franchise" || !!staff), await arrivalLabels(isWholesaleType(priceType)));
+  const flatWithLabels = withArrivalLabel(withFlatPrices(product, await getCampaign(), priceType === "franchise" || !!staff), await arrivalLabels(isWholesaleType(priceType), customer?.id ? Number(customer.id) : null));
   const flat = { ...flatWithLabels, ...(ownOrder ? { orderOnly: true, orderId: ownOrder.id } : {}) };
   if (signedIn) {
     // a wholesale customer sees what he may order: the shop minus its 12 + the warehouse

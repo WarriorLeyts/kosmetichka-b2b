@@ -18,8 +18,8 @@ type P = { id: number; brandGuid: string | null; categoryGuid: string | null; pr
 const inStock = (wholesale: boolean) => (wholesale ? { wholesaleStock: { gt: 0 }, hidden: false } : { stock: { gt: 0 }, hidden: false });
 const retail = (p: P) => p.prices.find((x) => x.priceType === "retail")?.price ?? p.prices[0]?.price ?? 0;
 
-export async function relatedIds(productId: number, kind: RelatedKind, wholesale: boolean, staff = false): Promise<number[]> {
-  const visibility = await visibleBrandsWhere();
+export async function relatedIds(productId: number, kind: RelatedKind, wholesale: boolean, staff = false, customerId?: number | null): Promise<number[]> {
+  const visibility = await visibleBrandsWhere(customerId);
   const stockWhere = { ...inStock(wholesale), ...catalogPhotoWhere(staff), AND: [visibility] };
   const self = await prisma.product.findUnique({ where: { id: productId }, select: { id: true, brandGuid: true, categoryGuid: true, relatedIds: true, prices: { select: { priceType: true, price: true } } } });
   if (!self) return [];

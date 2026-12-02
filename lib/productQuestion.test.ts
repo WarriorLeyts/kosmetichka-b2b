@@ -1,10 +1,11 @@
+vi.mock("@/lib/brandVisibility", () => ({ visibleBrandsWhere: async () => ({}) }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LEGACY_CAMPAIGN } from "@/lib/campaign";
-const db = vi.hoisted(() => ({ product: { findUnique: vi.fn() }, orderMessage: { findFirst: vi.fn() } }));
+const db = vi.hoisted(() => ({ product: { findFirst: vi.fn() }, orderMessage: { findFirst: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/campaignSettings", () => ({ getCampaign: async () => LEGACY_CAMPAIGN }));
 import { buildProductQuestion, buildProductAnswer, chatProductCard, customerChatTextAllowed } from "./productRequest";
-beforeEach(() => { vi.clearAllMocks(); db.product.findUnique.mockResolvedValue({ id: 7, name: "Крем", prices: [{ priceType: "retail", price: 1500 }], images: [{ path: "cream.jpg" }], variants: [] }); });
+beforeEach(() => { vi.clearAllMocks(); db.product.findFirst.mockResolvedValue({ id: 7, name: "Крем", prices: [{ priceType: "retail", price: 1500 }], images: [{ path: "cream.jpg" }], variants: [] }); });
 describe("product question and contextual answer", () => {
   it("takes name, photo and price from the server, without an order quantity", async () => {
     const r = await buildProductQuestion({ priceType: "retail" }, { productId: 7, question: " Как использовать? " });

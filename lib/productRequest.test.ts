@@ -1,6 +1,7 @@
+vi.mock("@/lib/brandVisibility", () => ({ visibleBrandsWhere: async () => ({}) }));
 import { LEGACY_CAMPAIGN } from "@/lib/campaign";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const db = vi.hoisted(() => ({ product: { findUnique: vi.fn() }, orderItem: { findFirst: vi.fn() } }));
+const db = vi.hoisted(() => ({ product: { findFirst: vi.fn() }, orderItem: { findFirst: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 import { buildProductRequest } from "./productRequest";
 
@@ -15,7 +16,7 @@ const product = {
   variants: [{ name: "Розовый", image: { path: "v/pink.jpg" } }],
 };
 
-beforeEach(() => db.product.findUnique.mockResolvedValue(product));
+beforeEach(() => db.product.findFirst.mockResolvedValue(product));
 
 describe("«Добавить товар» card from the customer's chat", () => {
   it("built from the product: name, photo, the customer's price, quantity", async () => {
@@ -30,7 +31,7 @@ describe("«Добавить товар» card from the customer's chat", () => 
   it("refuses a wrong quantity, an unknown variant or product", async () => {
     expect(await buildProductRequest({}, { productId: 7, quantity: 0 })).toHaveProperty("error");
     expect(await buildProductRequest({}, { productId: 7, quantity: 1, variantName: "Синий" })).toHaveProperty("error");
-    db.product.findUnique.mockResolvedValue(null);
+    db.product.findFirst.mockResolvedValue(null);
     expect(await buildProductRequest({}, { productId: 9, quantity: 1 })).toHaveProperty("error");
   });
 });
@@ -38,7 +39,7 @@ describe("«Добавить товар» card from the customer's chat", () => 
 vi.mock("@/lib/campaignSettings", () => ({ getCampaign: async () => LEGACY_CAMPAIGN }));
 
 it("does not disclose photo-less inventory through a forged chat product ID", async () => {
-  db.product.findUnique.mockResolvedValue({ id: 42, name: "Без фото", prices: [], images: [], variants: [] });
+  db.product.findFirst.mockResolvedValue({ id: 42, name: "Без фото", prices: [], images: [], variants: [] });
   expect(await buildProductRequest({ priceType: "retail" }, { productId: 42, quantity: 2 })).toEqual({ error: "Товар не найден" });
   expect(db.orderItem.findFirst).not.toHaveBeenCalled();
   db.orderItem.findFirst.mockResolvedValue({ id: 1 });

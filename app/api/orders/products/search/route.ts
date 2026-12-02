@@ -1,3 +1,5 @@
+import { visibleBrandsWhere } from "@/lib/brandVisibility";
+import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifyCustomerToken } from "@/lib/customerAuth";
@@ -24,6 +26,7 @@ export async function GET(request: NextRequest) {
 
   const products = await prisma.product.findMany({
     where: {
+      hidden: false, ...catalogPhotoWhere(), AND: [await visibleBrandsWhere(Number(customer.id))],
       OR: [
         { name: { contains: q, mode: "insensitive" } },
         { barcode: { contains: q, mode: "insensitive" } },

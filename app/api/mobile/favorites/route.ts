@@ -29,7 +29,7 @@ export async function GET() {
   if (!id) return NextResponse.json({ error: "Нужно войти" }, { status: 401 });
   const allowed = (await prisma.customer.findUnique({ where: { id }, select: { priceType: true } }))?.priceType === "franchise";
   const f = await prisma.customerFavorites.findUnique({ where: { customerId: id } });
-  return NextResponse.json({ items: await filterVisibleSnapshots(Array.isArray(f?.items) ? f.items.map(i => maskFranchiseSnapshot(i as Record<string, unknown>, allowed)) : []), updatedAt: f?.updatedAt.toISOString() ?? null });
+  return NextResponse.json({ items: await filterVisibleSnapshots(Array.isArray(f?.items) ? f.items.map(i => maskFranchiseSnapshot(i as Record<string, unknown>, allowed)) : [], id), updatedAt: f?.updatedAt.toISOString() ?? null });
 }
 
 /** PUT /api/mobile/favorites { items } — saves the whole list for all the customer's devices. */
@@ -43,7 +43,7 @@ export async function PUT(request: Request) {
   const items = await filterVisibleSnapshots((body.items as unknown[])
     .map(cleanItem).map(i => i ? maskFranchiseSnapshot(i, allowed) : null)
     .filter((x): x is Record<string, unknown> => !!x && !seen.has(x.id) && !!seen.add(x.id))
-    .slice(0, MAX_ITEMS));
+    .slice(0, MAX_ITEMS), id);
   if (JSON.stringify(items).length > MAX_BYTES) return NextResponse.json({ error: "Слишком много товаров" }, { status: 413 });
   const f = await prisma.customerFavorites.upsert({
     where: { customerId: id },

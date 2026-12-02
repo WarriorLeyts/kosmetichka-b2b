@@ -1,3 +1,4 @@
+import { visibleBrandsWhere } from "@/lib/brandVisibility";
 import { hasCatalogPhoto } from "@/scripts/catalog-visibility.js";
 import { getCampaign } from "@/lib/campaignSettings";
 import { prisma } from "@/lib/prisma";
@@ -26,7 +27,7 @@ export type ProductRequestCard = {
 export const PRODUCT_REQUEST_STATUSES = ["pending", "approved", "assembly", "consultation"];
 
 export async function buildProductRequest(
-  customer: { priceType?: string | null },
+  customer: { id?: number; priceType?: string | null },
   input: { productId: unknown; quantity: unknown; variantName?: unknown },
   ownOrderId?: number
 ): Promise<ProductRequestCard | { error: string }> {
@@ -35,11 +36,12 @@ export async function buildProductRequest(
   if (typeof input.productId === "boolean" || !Number.isSafeInteger(productId) || productId <= 0) return { error: "Товар не найден" };
   if (typeof input.quantity === "boolean" || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) return { error: "Укажите количество" };
 
-  const product = await prisma.product.findUnique({
-    where: { id: productId },
+  const product = await prisma.product.findFirst({
+    where: { id: productId, hidden: false, AND: [await visibleBrandsWhere(customer.id)] },
     select: {
       id: true,
       name: true,
+      universalPromoRetail: true,
       prices: { select: { priceType: true, price: true } },
       images: { select: { path: true }, orderBy: { id: "asc" }, take: 1 },
       variants: { select: { name: true, image: { select: { path: true } } } },
@@ -59,7 +61,7 @@ export async function buildProductRequest(
   const campaign = await getCampaign();
   const pm = Object.fromEntries(product.prices.map((p) => [p.priceType, Number(p.price)]));
   const price = Math.round(
-    priceFor({ franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, resolveCustomerPriceType(customer), Date.now(), campaign)
+    priceFor({ universalPromoRetail: product.universalPromoRetail, franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, resolveCustomerPriceType(customer), Date.now(), campaign)
   );
 
   return {
@@ -136,7 +138,7 @@ export function customerChatTextAllowed(text: string): boolean {
 export type ProductQuestionCard = Omit<ProductRequestCard, "_t" | "quantity"> & { _t: "product-question"; question: string; addedQuantity?: number };
 export type ChatProductCard = ProductRequestCard | ProductQuestionCard;
 
-export async function buildProductQuestion(customer: { priceType?: string | null }, input: { productId: unknown; question: unknown; variantName?: unknown }, ownOrderId?: number): Promise<ProductQuestionCard | { error: string }> {
+export async function buildProductQuestion(customer: { id?: number; priceType?: string | null }, input: { productId: unknown; question: unknown; variantName?: unknown }, ownOrderId?: number): Promise<ProductQuestionCard | { error: string }> {
   if (typeof input.question !== "string" || !input.question.trim() || input.question.trim().length > 1000) return { error: "Напишите вопрос о товаре — до 1000 символов" };
   const card = await buildProductRequest(customer, { ...input, quantity: 1 }, ownOrderId);
   if ("error" in card) return card;

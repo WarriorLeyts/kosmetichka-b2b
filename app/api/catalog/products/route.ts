@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { catalogViewer } from "@/lib/catalogViewer";
 import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
-import { visibleBrandsWhere } from "@/lib/brandVisibility";
+import { ANGIOPHARM_ID, angiopharmWhere, angiopharmGranted, hiddenBrandIds, visibleBrandsWhere } from "@/lib/brandVisibility";
 import { getCampaign } from "@/lib/campaignSettings";
 import type { Campaign } from "@/lib/campaign";
 import { promotionProductsWhere } from "@/lib/promotionProducts";
@@ -43,6 +44,7 @@ type PriceIndex = {
   promoWholesale: Map<string, number>;
   promoBig: Map<string, number>;
   sale: Set<string>;
+  sharedRetail: Set<string>;
   /** the price each kind of viewer sees (see shownPrices), built on first use */
   shown: Map<string, Map<string, number>>;
 };
@@ -56,9 +58,10 @@ async function priceIndex(campaign: Campaign): Promise<PriceIndex> {
   if (priceMemo && priceMemo.policy === policy && Date.now() - priceMemo.at < 120_000) return priceMemo;
   if (!priceMemoLoading || loadingPolicy !== policy) {
     loadingPolicy = policy;
-    priceMemoLoading = prisma.productPrice
-      .findMany({ where: { priceType: { in: ["wholesale", "discount", "retail", "big_wholesale", "promo_retail", "promo_discount", "promo_wholesale", "promo_big_wholesale", "franchise", "франшиза"] } }, select: { productGuid: true, priceType: true, price: true } })
-      .then((rows) => {
+    priceMemoLoading = Promise.all([
+      prisma.productPrice.findMany({ where: { priceType: { in: ["wholesale", "discount", "retail", "big_wholesale", "promo_retail", "promo_discount", "promo_wholesale", "promo_big_wholesale", "franchise", "франшиза"] } }, select: { productGuid: true, priceType: true, price: true } }),
+      prisma.product.findMany({ where: { universalPromoRetail: true }, select: { guid: true } }),
+    ]).then(([rows, shared]) => {
         const franchise = new Map<string, number>();
         const wholesale = new Map<string, number>();
         const retail = new Map<string, number>();
@@ -83,7 +86,7 @@ async function priceIndex(campaign: Campaign): Promise<PriceIndex> {
             discount.set(r.productGuid, r.price);
           }
         }
-        const next: PriceIndex = { at: Date.now(), policy, franchise, wholesale, retail, discount, big, promoRetail, promoDiscount, promoWholesale, promoBig, sale, shown: new Map() };
+        const next: PriceIndex = { at: Date.now(), policy, franchise, wholesale, retail, discount, big, promoRetail, promoDiscount, promoWholesale, promoBig, sale, sharedRetail: new Set(shared.map(p => p.guid)), shown: new Map() };
         if (loadingPolicy === policy) priceMemo = next;
         return next;
       })
@@ -130,7 +133,7 @@ function shownPrices(idx: PriceIndex, type: PriceType, campaign: Campaign): Map<
   const out = new Map<string, number>();
   const guids = new Set([idx.franchise, idx.retail, idx.discount, idx.wholesale, idx.big, idx.promoRetail, idx.promoDiscount, idx.promoWholesale, idx.promoBig].flatMap((m) => [...m.keys()]));
   for (const guid of guids) {
-    const price = priceFor({ franchisePrice: idx.franchise.get(guid), retailPrice: idx.retail.get(guid), discountPrice: idx.discount.get(guid),
+    const price = priceFor({ universalPromoRetail: idx.sharedRetail.has(guid), franchisePrice: idx.franchise.get(guid), retailPrice: idx.retail.get(guid), discountPrice: idx.discount.get(guid),
       wholesalePrice: idx.wholesale.get(guid), bigWholesalePrice: idx.big.get(guid),
       promoRetailPrice: idx.promoRetail.get(guid), promoDiscountPrice: idx.promoDiscount.get(guid), promoWholesalePrice: idx.promoWholesale.get(guid),
       promoBigWholesalePrice: idx.promoBig.get(guid) }, type, now, campaign);
@@ -179,7 +182,11 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
     .map((s) => s.trim())
     .filter((s) => s.length >= 2)
     .slice(0, 20);
-  const onlyStock = searchParams.get("onlyStock") === "true";
+  const collection = searchParams.get("collection") === "angiopharm";
+  if (collection && !payload?.id) return NextResponse.json({ error: "Войдите в аккаунт, которому менеджер открыл Ангиофарм." }, { status: 401 });
+  if (collection && (await hiddenBrandIds()).includes(ANGIOPHARM_ID) && !await angiopharmGranted(Number(payload?.id))) return NextResponse.json({ error: "Доступ к Ангиофарм открывает менеджер в вашем заказе." }, { status: 403 });
+  const customerId = payload?.id ? Number(payload.id) : null;
+  const onlyStock = collection || searchParams.get("onlyStock") === "true";
 
   const priceMinParam = searchParams.get("priceMin");
   const priceMaxParam = searchParams.get("priceMax");
@@ -197,10 +204,11 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   // «Новинки»: products that came to the company for the first time in the last 10 days (the first receipt in
   // 1С, lib/arrivals.ts) and this customer can buy now — not «appeared on the site», which mixed in old goods
   const arrivalFilter = quick.includes("new") || quick.includes("back");
-  const arrivalIds = arrivalFilter ? (await listArrivals({ wholesale, staff: isStaff, limit: Number.MAX_SAFE_INTEGER }))
+  const arrivalIds = arrivalFilter ? (await listArrivals({ wholesale, staff: isStaff, customerId, limit: Number.MAX_SAFE_INTEGER }))
     .filter((a) => a.isNew ? quick.includes("new") : quick.includes("back")).map((a) => a.productId) : [];
 
-  const brandVisibility = await visibleBrandsWhere();
+  const brandVisibility = await visibleBrandsWhere(customerId);
+  const accessWhere: Prisma.ProductWhereInput[] = [brandVisibility, ...(collection ? [angiopharmWhere() as Prisma.ProductWhereInput, wholesale ? { wholesaleStock: { gt: 0 } } : { stock: { gt: 0 } }] : [])];
   const where: any = {
     // скрытые в админ-панели товары покупатели не видят (корзина — ?ids= ниже — их ещё показывает)
     hidden: false,
@@ -212,6 +220,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
     // «Со скидкой»: a flag kept by import-prices.js (was an IN-list of thousands of guids — audit PERF-02)
     ...(quick.includes("sale") ? (pricingCampaignActive(Date.now(), campaign) && campaign.usePromoPrices) ? { OR: [
       { hasDiscount: true },
+      { universalPromoRetail: true, prices: { some: { priceType: "promo_retail", price: { gt: 0 } } } },
       { prices: { some: { priceType: { in: shownType === "big_wholesale" ? ["promo_big_wholesale"]
         : shownType === "wholesale" ? ["promo_wholesale"] : ["promo_retail", "promo_discount"] }, price: { gt: 0 } } } },
     ] } : { hasDiscount: true } : {}),
@@ -229,7 +238,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
       : {}),
   };
 
-  where.AND = [...(where.AND ?? []), brandVisibility];
+  where.AND = [...(where.AND ?? []), ...accessWhere];
 
   if (quick.includes("promo")) where.AND = [...(where.AND ?? []), promotionProductsWhere(shownType, Date.now(), campaign)];
 
@@ -244,7 +253,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const omit = searchParams.get("lite") === "1" ? { description: true } : undefined;
 
   // «Новинка» / «Снова в наличии» on the cards (lib/arrivals.ts): what came in 10 days and this customer can buy
-  const arrLabels = await arrivalLabels(wholesale);
+  const arrLabels = await arrivalLabels(wholesale, customerId);
   const applyPrices = (product: any) => {
     const flat = withArrivalLabel(withFlatPrices(product, campaign, priceType === "franchise" || !!staff), arrLabels);
     if (!isAuthenticated) return maskGuestPrices(flat);
@@ -289,8 +298,8 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const relatedParam = Number(searchParams.get("related"));
   if (Number.isInteger(relatedParam) && relatedParam > 0) {
     const kind = searchParams.get("kind") === "similar" ? "similar" : "together";
-    const ids = await relatedIds(relatedParam, kind, wholesale, isStaff);
-    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: [brandVisibility] }, include, omit }) : [];
+    const ids = await relatedIds(relatedParam, kind, wholesale, isStaff, customerId);
+    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: accessWhere }, include, omit }) : [];
     const order = new Map(ids.map((id, i) => [id, i]));
     found.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     return NextResponse.json({ products: found.map(applyPrices), total: found.length, page: 1, hasMore: false });
@@ -301,11 +310,11 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   // arrivals=new — only «Новинки» (first receipt ever), arrivals=back — only «Снова в наличии», arrivals=1 — both
   const arrivalsParam = searchParams.get("arrivals");
   if (arrivalsParam === "1" || arrivalsParam === "new" || arrivalsParam === "back") {
-    const list = (await listArrivals({ wholesale, staff: isStaff, limit: 2000 }))
+    const list = (await listArrivals({ wholesale, staff: isStaff, customerId, limit: 2000 }))
       .filter((a) => (arrivalsParam === "new" ? a.isNew : arrivalsParam === "back" ? !a.isNew : true))
       .slice(0, 40);
     const ids = list.map((a) => a.productId);
-    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, hidden: false, ...photoWhere, AND: [brandVisibility] }, include, omit }) : [];
+    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, hidden: false, ...photoWhere, AND: accessWhere }, include, omit }) : [];
     const meta = new Map(list.map((a, i) => [a.productId, { i, a }]));
     found.sort((x, y) => (meta.get(x.id)?.i ?? 0) - (meta.get(y.id)?.i ?? 0));
     return NextResponse.json({
@@ -321,7 +330,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const idsParam = searchParams.get("ids");
   if (idsParam !== null) {
     const ids = [...new Set(idsParam.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 120);
-    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: [brandVisibility] }, include, omit }) : [];
+    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: accessWhere }, include, omit }) : [];
     return NextResponse.json({ products: found.map(applyPrices), total: found.length, page: 1, hasMore: false });
   }
 
@@ -428,7 +437,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const pageIds = sortedIds.ids.slice((page - 1) * limit, page * limit);
 
   const products = await prisma.product.findMany({
-    where: { id: { in: pageIds }, hidden: false, ...photoWhere, AND: [brandVisibility] },
+    where: { id: { in: pageIds }, hidden: false, ...photoWhere, AND: accessWhere },
     include,
     omit,
   });

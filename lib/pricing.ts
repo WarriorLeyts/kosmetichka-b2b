@@ -31,6 +31,8 @@ export function bigWholesaleMinOrder(now = Date.now(), campaign: Campaign = LEGA
 export function promotionalPrice(product: any, type: PriceType, now = Date.now(), campaign: Campaign = LEGACY_CAMPAIGN): number | null {
   if (type === "franchise") return null;
   if (!pricingCampaignActive(now, campaign) || !campaign.usePromoPrices) return null;
+  const sharedRetail = Number(product.promoRetailPrice);
+  if (product.universalPromoRetail === true && Number.isFinite(sharedRetail) && sharedRetail > 0) return Math.round(sharedRetail);
   if (type === "discount" || type === "guest") {
     const card = Number(product.promoDiscountPrice);
     if (Number.isFinite(card) && card > 0) return Math.round(card);
@@ -221,6 +223,7 @@ export function cleanPromoSnapshot(raw: Record<string, unknown>): Record<string,
       if (n === null || (typeof n === "number" && Number.isFinite(n))) to[k] = n;
     }
   };
+  if (typeof raw.universalPromoRetail === "boolean") out.universalPromoRetail = raw.universalPromoRetail;
   copy(raw, out, ["franchisePrice", "promoRetailPrice", "promoDiscountPrice", "promoWholesalePrice", "promoBigWholesalePrice"]);
   if (raw.regularPrices && typeof raw.regularPrices === "object" && !Array.isArray(raw.regularPrices)) {
     const regular: Record<string, unknown> = {};
