@@ -17,7 +17,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   const order = await prisma.order.findUnique({
     where: { id: Number(id) },
-    include: { items: { orderBy: { id: "asc" } } },
+    include: { items: { orderBy: { id: "asc" } }, customer: { select: { angiopharmAccess: true } } },
   });
   if (!order || order.customerId !== customerId) {
     return NextResponse.json({ error: "Не найдено" }, { status: 404 });
@@ -37,6 +37,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   return NextResponse.json({
     id: order.id,
+    angiopharmAccess: order.customer?.angiopharmAccess ?? false,
     promotionParticipation: decemberDrawForOrder(order.promotionParticipation, order.status),
     service: orderService(order),
     customerConfirmed: order.customerConfirmed,

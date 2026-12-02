@@ -106,6 +106,8 @@ model Product {
   salesCount  Int    @default(0)
   /// has a «Скидка» price — the «Со скидкой» filter (recounted after each import-prices.js run)
   hasDiscount Boolean @default(false)
+  /// Verified perfume retail-promo installations: their retail promo applies to ordinary/wholesale tiers.
+  universalPromoRetail Boolean @default(false)
   prices      ProductPrice[]
 
   brandGuid String?
@@ -242,6 +244,8 @@ model Customer {
   /// when the password was last changed: login tokens issued before it no longer work (lib/customerAuth.ts)
   passwordChangedAt DateTime?
   companyName String?
+  /// Personal brand access granted by a scoped manager/admin from an order. 1C imports never overwrite it.
+  angiopharmAccess Boolean @default(false)
   phone       String? @unique
   /// Contact-only phone from email registration; never use it for automatic identity/card linking.
   phoneUnverified Boolean @default(false)

@@ -15,13 +15,13 @@ export const ARRIVAL_DAYS = 10;
 
 export type Arrival = { productId: number; arrivedAt: Date; isNew: boolean; places: string[] };
 
-export async function listArrivals({ wholesale, limit = 40, staff = false }: { wholesale: boolean; limit?: number; staff?: boolean }): Promise<Arrival[]> {
+export async function listArrivals({ wholesale, limit = 40, staff = false, customerId }: { wholesale: boolean; limit?: number; staff?: boolean; customerId?: number | null }): Promise<Arrival[]> {
   const w = arrivalWindows(await getArrivalSettings());
   const since = w.since;
   const places = staff || wholesale ? ["stock", "shop"] : ["shop"];
   const rows = await prisma.productArrival
     .findMany({
-      where: { docDate: { gte: since }, place: { in: places }, product: { ...catalogPhotoWhere(staff), AND: [await visibleBrandsWhere()] } },
+      where: { docDate: { gte: since }, place: { in: places }, product: { ...catalogPhotoWhere(staff), AND: [await visibleBrandsWhere(customerId)] } },
       select: { docDate: true, place: true, firstReceiptAt: true, product: { select: { id: true, hidden: true, stock: true, wholesaleStock: true, images: { take: 1, select: { id: true } } } } },
       orderBy: { docDate: "desc" },
     })
@@ -60,14 +60,14 @@ export async function listArrivals({ wholesale, limit = 40, staff = false }: { w
 type ArrivalLabel = "new" | "back";
 const labelCache = new Map<string, { at: number; map: Map<number, ArrivalLabel> }>();
 
-export async function arrivalLabels(wholesale: boolean): Promise<Map<number, ArrivalLabel>> {
+export async function arrivalLabels(wholesale: boolean, customerId?: number | null): Promise<Map<number, ArrivalLabel>> {
   const settings = await getArrivalSettings();
-  const key = `${wholesale ? "w" : "r"}:${settings.newDays}:${settings.backDays}`;
+  const key = `${wholesale ? "w" : "r"}:${settings.newDays}:${settings.backDays}:${JSON.stringify(await visibleBrandsWhere(customerId))}`;
   const hit = labelCache.get(key);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.map;
   let list: Arrival[] = [];
   try {
-    list = await listArrivals({ wholesale, limit: 5000 });
+    list = await listArrivals({ wholesale, limit: 5000, customerId });
   } catch (e) {
     console.error("[arrivals] labels:", e instanceof Error ? e.message : e); // no labels — the catalog works on
   }

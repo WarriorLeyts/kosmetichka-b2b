@@ -28,6 +28,7 @@ export async function GET() {
       email: true,
       phone: true,
       priceType: true,
+      angiopharmAccess: true,
       // wholesale accounts without the shop's address give it at checkout
       address: true,
       wholesaleAccess: true,

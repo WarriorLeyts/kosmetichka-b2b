@@ -21,6 +21,7 @@ const SELECT = {
   city: true,
   address: true,
   priceType: true,
+  angiopharmAccess: true,
   pushPromo: true,
   wholesaleAccess: true,
   showRetailPrice: true,

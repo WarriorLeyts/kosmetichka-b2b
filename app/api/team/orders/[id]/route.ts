@@ -52,6 +52,7 @@ export async function GET(
             inn: true,
             manager: true,
             priceType: true,
+            angiopharmAccess: true,
             loyaltyCard: true,
             maxmaDiscount: true,
             oneCId: true,
@@ -194,6 +195,7 @@ export async function GET(
         manager: order.customer.manager ?? null,
         // linked to a 1С counterparty (the «Менеджер 1С» choice moves it; without it — a new one is made)
         oneCId: order.customer.oneCId ?? null,
+        angiopharmAccess: order.customer.angiopharmAccess,
         // price type of this order (the customer may have switched since)
         priceType: order.priceType ?? order.customer.priceType,
         ...await cardPurchaseState(order.customer, prisma, orderId),

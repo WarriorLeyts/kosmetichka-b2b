@@ -72,7 +72,7 @@ export async function priceOrder(
   const productIds: number[] = items.map((item) => Number(item.id));
 
   const products = await prisma.product.findMany({
-    where: { id: { in: productIds }, AND: [await visibleBrandsWhere(), { OR: [catalogPhotoWhere(), (process.env.LOYALTY_CARD_PRODUCT_GUID ? { guid: process.env.LOYALTY_CARD_PRODUCT_GUID } : { name: { equals: CARD_PRODUCT_NAME, mode: "insensitive" } })] }] },
+    where: { id: { in: productIds }, AND: [await visibleBrandsWhere(customer.id), { OR: [catalogPhotoWhere(), (process.env.LOYALTY_CARD_PRODUCT_GUID ? { guid: process.env.LOYALTY_CARD_PRODUCT_GUID } : { name: { equals: CARD_PRODUCT_NAME, mode: "insensitive" } })] }] },
     include: { prices: true, variants: { include: { image: true } } },
   });
 

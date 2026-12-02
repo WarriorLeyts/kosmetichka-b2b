@@ -1,0 +1,15 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { NextResponse } from 'next/server';
+const state=vi.hoisted(()=>({role:'manager',visible:true,enabled:false}));
+const db=vi.hoisted(()=>({order:{findUnique:vi.fn()},customer:{findUnique:vi.fn(),update:vi.fn()},adminAuditLog:{create:vi.fn()},$queryRaw:vi.fn(),$transaction:vi.fn()}));
+vi.mock('@/lib/prisma',()=>({prisma:db}));
+vi.mock('@/lib/staffScope',()=>({staffSeesOrder:async()=>state.visible}));
+vi.mock('../../../_auth',()=>({ADMIN_MANAGER:['admin','manager'],requireStaff:async()=>['admin','manager'].includes(state.role)?{ok:true,session:{id:5,role:state.role,login:'staff'}}:{ok:false,response:NextResponse.json({},{status:403})}}));
+import { PUT } from './route';
+const call=(body:unknown={enabled:true})=>PUT(new Request('https://test.invalid',{method:'PUT',body:JSON.stringify(body)}),{params:Promise.resolve({id:'42'})});
+beforeEach(()=>{vi.clearAllMocks();state.role='manager';state.visible=true;state.enabled=false;db.order.findUnique.mockResolvedValue({customerId:7});db.customer.findUnique.mockImplementation(async()=>({angiopharmAccess:state.enabled}));db.$transaction.mockImplementation(async fn=>fn(db));});
+it('only managers/admins in scope can grant access',async()=>{state.role='picker';expect((await call()).status).toBe(403);state.role='manager';state.visible=false;expect((await call()).status).toBe(404);expect(db.$transaction).not.toHaveBeenCalled();});
+it('strictly rejects injected customer IDs and non-booleans',async()=>{expect((await call({enabled:true,customerId:99})).status).toBe(400);expect((await call({enabled:'true'})).status).toBe(400);expect(db.$transaction).not.toHaveBeenCalled();});
+it('grants only the order customer and audits within a locked transaction',async()=>{expect((await call()).status).toBe(200);expect(db.$queryRaw).toHaveBeenCalled();expect(db.customer.update).toHaveBeenCalledWith({where:{id:7},data:{angiopharmAccess:true}});expect(db.adminAuditLog.create).toHaveBeenCalledWith({data:expect.objectContaining({userId:5,entityId:'7',after:{enabled:true,orderId:42}})});});
+it('does not duplicate audit on a repeated click',async()=>{state.enabled=true;expect(await (await call()).json()).toHaveProperty('changed',false);expect(db.customer.update).not.toHaveBeenCalled();expect(db.adminAuditLog.create).not.toHaveBeenCalled();});
+it('revokes with the same scoped operation',async()=>{state.enabled=true;await call({enabled:false});expect(db.customer.update).toHaveBeenCalledWith({where:{id:7},data:{angiopharmAccess:false}});});
