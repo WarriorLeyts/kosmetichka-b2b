@@ -13,7 +13,8 @@ export async function GET(request: Request) {
   if (isGuardError(auth)) return auth;
   const [options, row] = await Promise.all([categoryCOptions(), prisma.cmsSetting.findUnique({ where: { key: CATEGORY_C_SETTINGS_KEY } })]);
   const settings = readCategoryCSettings(row?.value);
-  return productJson({ settings, options, revision: row?.updatedAt.toISOString() ?? null, updatedBy: row?.updatedBy ?? null });
+  const selectable = [...options, ...settings.valueRefs.filter(ref => !options.some(o => o.ref === ref)).map(ref => ({ ref, label: "Ранее выбранное значение", count: 0, unavailable: true }))];
+  return productJson({ settings, options: selectable, revision: row?.updatedAt.toISOString() ?? null, updatedBy: row?.updatedBy ?? null });
 }
 const schema = z.object({ settings: z.object({ visible: z.boolean(), valueRefs: z.array(z.string().uuid()).max(100), sellEntireStock: z.boolean() }).strict(), revision: z.string().datetime().nullable() }).strict();
 export async function PUT(request: Request) {
