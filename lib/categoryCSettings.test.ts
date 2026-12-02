@@ -4,8 +4,9 @@ import { CATEGORY_C_MEGA_DECEMBER as DEC } from "../scripts/category-c.js";
 import { ORIGINAL_PERFUME_CATEGORY, refreshWholesaleStock, shopReserve } from "../scripts/wholesale-stock-policy.js";
 const NOV = "693c63d7-dab2-11f1-b22d-10ffe0cbb38c";
 const policy = { visible: true, valueRefs: [NOV], sellEntireStock: true };
-const db = vi.hoisted(() => ({ cmsSetting: { findUnique: vi.fn(), upsert: vi.fn() }, product: { findMany: vi.fn(), updateMany: vi.fn() }, category: { findMany: vi.fn() }, productWarehouseStock: { findMany: vi.fn() } }));
+const db = vi.hoisted(() => ({ cmsSetting: { findUnique: vi.fn(), upsert: vi.fn() }, product: { findMany: vi.fn(), updateMany: vi.fn(), groupBy: vi.fn() }, category: { findMany: vi.fn() }, productWarehouseStock: { findMany: vi.fn() } }));
 vi.mock("./prisma", () => ({ prisma: db }));
+import { categoryCOptions } from "./categoryCSettings";
 import { orderSplits, SHOP_WAREHOUSE } from "./orderWarehouses";
 beforeEach(() => { vi.resetAllMocks(); db.cmsSetting.findUnique.mockResolvedValue({ value: policy }); db.category.findMany.mockResolvedValue([]); db.product.updateMany.mockResolvedValue({ count: 1 }); });
 it("absent settings preserve the existing December behaviour; explicit disabled settings remain disabled", () => {
@@ -43,4 +44,10 @@ it("1C dictionary updates never overwrite active values chosen by the administra
   expect(db.cmsSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { key: CATEGORY_C_VALUES_KEY } }));
   expect(db.cmsSetting.upsert.mock.calls.some(([arg]) => arg.where.key === CATEGORY_C_SETTINGS_KEY)).toBe(false);
   vi.clearAllMocks(); await persistCategoryCValues(db, new Map()); expect(db.cmsSetting.upsert).not.toHaveBeenCalled();
+});
+
+it("uses current 1C labels and sums product counts while a renamed value is being exchanged", async () => {
+  db.cmsSetting.findUnique.mockResolvedValue({ value: [{ ref: NOV, label: "Ноябрь" }] });
+  db.product.groupBy.mockResolvedValue([{ categoryCMegaRef: NOV, categoryCMega: "Старое название", _count: { _all: 2 } }, { categoryCMegaRef: NOV, categoryCMega: "Ноябрь", _count: { _all: 3 } }]);
+  expect(await categoryCOptions()).toEqual([{ ref: NOV, label: "Ноябрь", count: 5 }]);
 });

@@ -11,7 +11,10 @@ export async function categoryCOptions(db = prisma) {
     const row = raw as { ref?: unknown; label?: unknown };
     if (typeof row?.ref === "string" && typeof row.label === "string") options.set(row.ref, { ref: row.ref, label: row.label, count: 0 });
   }
-  for (const row of counts) if (row.categoryCMegaRef && row.categoryCMega) options.set(row.categoryCMegaRef, { ref: row.categoryCMegaRef, label: row.categoryCMega, count: row._count._all });
+  for (const row of counts) if (row.categoryCMegaRef && row.categoryCMega) {
+    const known = options.get(row.categoryCMegaRef);
+    options.set(row.categoryCMegaRef, { ref: row.categoryCMegaRef, label: known?.label ?? row.categoryCMega, count: (known?.count ?? 0) + row._count._all });
+  }
   return [...options.values()].sort((a, b) => a.label.localeCompare(b.label, "ru"));
 }
 export async function categoryCPresentation() {

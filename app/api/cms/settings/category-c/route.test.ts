@@ -24,3 +24,12 @@ it("rejects stale forms without writing", async () => { m.row = { value: setting
 it("does not wait over a running 1C import", async () => { m.busy = true; expect((await PUT(request({ settings, revision: null }))).status).toBe(409); expect(db.$transaction).not.toHaveBeenCalled(); });
 it.each([{ ...settings, valueRefs: [] }, { ...settings, valueRefs: ["00000000-0000-4000-8000-000000000001"] }])("rejects empty or unknown active selections", async settings => { expect((await PUT(request({ settings, revision: null }))).status).toBe(400); expect(db.cmsSetting.upsert).not.toHaveBeenCalled(); });
 it("allows hiding the section and removing the exemption entirely", async () => { const disabled = { visible: false, sellEntireStock: false, valueRefs: [] }; expect((await PUT(request({ settings: disabled, revision: null }))).status).toBe(200); expect(m.row?.value).toEqual(disabled); });
+
+it("keeps removed selected values visible so the administrator can remove them", async () => {
+  const retired = "00000000-0000-4000-8000-000000000001";
+  m.row = { value: { ...settings, valueRefs: [retired] }, updatedAt: new Date("2026-12-02T09:00:00Z") };
+  const data = await (await GET(request({}))).json();
+  expect(data.options).toContainEqual({ ref: retired, label: "Ранее выбранное значение", count: 0, unavailable: true });
+  expect((await PUT(request({ settings, revision: data.revision }))).status).toBe(200);
+  expect(m.row?.value).toEqual(settings);
+});
