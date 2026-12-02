@@ -35,7 +35,7 @@ export function orderPrimary(lines: { qty: number; shopQty: number; stockQty: nu
 
 /**
  * One line's split. The main source gives what it has, the other one the rest. The product reserve
- * holds: 0 for original perfume, otherwise 12. What neither has is a shortage («Не хватает» at the
+ * holds: 0 for original perfume or MEGA Category C December, otherwise 12. What neither has is a shortage («Не хватает» at the
  * picking) and stays on the warehouse (a wholesaler can only order Product.wholesaleStock = shop − reserve + warehouse anyway).
  */
 export function suggestSplit(qty: number, shopQty: number, stockQty: number, primary: Primary = "shop", shopKeep = WHOLESALE_MIN_STOCK): Split {
@@ -99,7 +99,7 @@ export async function shopAndStock(productIds: number[], knownTotals?: { id: num
 export async function orderSplits(items: { id: number; productId: number; quantity: number; warehouseQty?: unknown }[]) {
   const ids = [...new Set(items.map(i => i.productId))];
   const [products, categories] = await Promise.all([
-    prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, stock: true, categoryGuid: true, categoryGuid1C: true } }),
+    prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, stock: true, categoryGuid: true, categoryGuid1C: true, categoryCMegaRef: true } }),
     prisma.category.findMany({ select: { guid: true, name: true, parentGuid: true } }),
   ]);
   const have = await shopAndStock(ids, products);

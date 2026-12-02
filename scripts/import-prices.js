@@ -273,7 +273,7 @@ async function main() {
 
     const product = await prisma.product.findUnique({
       where: { guid: productGuid },
-      select: { id: true, stock: true, wholesaleStock: true, categoryGuid: true, categoryGuid1C: true, prices: { select: { priceType: true, price: true } } },
+      select: { id: true, stock: true, wholesaleStock: true, categoryGuid: true, categoryGuid1C: true, categoryCMegaRef: true, prices: { select: { priceType: true, price: true } } },
     });
 
     if (!product) continue;
@@ -306,7 +306,7 @@ async function main() {
 
     const split = splits[offerIndex];
     const newStock = offerTotalStock(offer, split);
-    // The shop reserve is 0 for original perfume, otherwise 12; warehouses give everything.
+    // The shop reserve is 0 for original perfume or MEGA Category C December, otherwise 12; warehouses give everything.
     const newWholesale = wholesaleAvailable(newStock, split, undefined, shopReserve(product, reserveCategories));
     if (product.stock !== newStock || product.wholesaleStock !== newWholesale) {
       await prisma.product.update({ where: { guid: productGuid }, data: { stock: newStock, wholesaleStock: newWholesale } });

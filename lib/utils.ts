@@ -31,7 +31,11 @@ export function withFlatPrices<
     ?? product.prices?.find(p => p.priceType.trim().toLowerCase() === "франшиза")?.price ?? null;
   const regularPrices = { retailPrice, wholesalePrice, bigWholesalePrice, discountPrice, ...(allowFranchise ? { franchisePrice } : {}) };
   const prices = product.prices?.filter(p => allowFranchise || !["franchise", "франшиза"].includes(p.priceType.trim().toLowerCase()));
-  const flat = { ...product, prices, ...regularPrices, regularPrices,
+  // The internal 1C classification is exposed only through authenticated staff endpoints.
+  const publicProduct = { ...product };
+  delete (publicProduct as T & { categoryCMega?: unknown }).categoryCMega;
+  delete (publicProduct as T & { categoryCMegaRef?: unknown }).categoryCMegaRef;
+  const flat = { ...publicProduct, prices, ...regularPrices, regularPrices,
     promoRetailPrice: special("promo_retail"),
     promoDiscountPrice: special("promo_discount"),
     promoWholesalePrice: special("promo_wholesale"),
@@ -81,7 +85,7 @@ export function getStockLabel(stock: number | null | undefined) {
  * Wholesale customers (owner's rule, 2026-11-09): the shop «1. Мега Косметичка» keeps at least this many
  * of each product on its shelves; the warehouse «0. Склад» gives everything. What a wholesaler may order
  * is Product.wholesaleStock = (shop − reserve, not below 0) + warehouse, counted by the 1С import
- * (reserve 0 for «Парфюм оригинал», otherwise 12)
+ * (reserve 0 for «Парфюм оригинал» / MEGA Category C December, otherwise 12)
  * (scripts/onec-helpers.js wholesaleAvailable). Staff and retail see the real stock.
  */
 export const WHOLESALE_MIN_STOCK = 12;
