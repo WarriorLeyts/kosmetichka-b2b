@@ -3,6 +3,10 @@ import { CATEGORY_C_MEGA_PROPERTY as PROP, CATEGORY_C_MEGA_DECEMBER as DEC, cate
 import { originalPerfumeCategories, shopReserve, refreshWholesaleStock } from "../scripts/wholesale-stock-policy.js";
 import { wholesaleAvailable } from "../scripts/onec-helpers.js";
 import { withFlatPrices } from "./utils";
+import { LEGACY_CAMPAIGN } from "./campaign";
+vi.mock("@/lib/brandVisibility", () => ({ visibleBrandsWhere: async () => ({}) }));
+vi.mock("./campaignSettings", () => ({ getCampaign: async () => LEGACY_CAMPAIGN }));
+import { priceOrder } from "./orderPricing";
 const db = vi.hoisted(() => ({ category: { findMany: vi.fn() }, product: { findMany: vi.fn(), updateMany: vi.fn() }, productWarehouseStock: { findMany: vi.fn() } }));
 vi.mock("./prisma", () => ({ prisma: db }));
 import { orderSplits, SHOP_WAREHOUSE as SHOP, STOCK_WAREHOUSE as STOCK } from "./orderWarehouses";
@@ -55,5 +59,23 @@ describe("authoritative MEGA classification", () => {
     await expect(syncCategoryCMega(db, [{ Ref_Key: "one", Свойство_Key: "rose" }], new Map())).rejects.toThrow();
     await expect(syncCategoryCMega(db, [1, 2].map(() => ({ Ref_Key: "one", Свойство_Key: PROP })), new Map())).rejects.toThrow();
     expect(db.product.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("checkout availability shared by website and customer apps", () => {
+  beforeEach(() => {
+    db.product.findMany.mockResolvedValue([{ id: 1, guid: "gift", name: "Набор", categoryCMegaRef: DEC, categoryCMega: "Декабрь", stock: 5,
+      wholesaleStock: wholesaleAvailable(5, null, SHOP, shopReserve({ categoryCMegaRef: DEC }, new Set())),
+      minOrderQty: 1, variants: [], prices: [{ priceType: "wholesale", price: 2000 }, { priceType: "retail", price: 2860 }] }]);
+  });
+  it("accepts all five December units during checkout", async () => {
+    expect((await priceOrder({ priceType: "wholesale" }, [{ id: 1, quantity: 5 }])).lines[0]).toMatchObject({ quantity: 5, price: 2000, total: 10000 });
+  });
+  it("does not allow six when only five actually remain", async () => {
+    await expect(priceOrder({ priceType: "wholesale" }, [{ id: 1, quantity: 6 }])).rejects.toThrow("в наличии 5 шт.");
+  });
+  it("counts duplicate lines together instead of exceeding the physical remainder", async () => {
+    await expect(priceOrder({ priceType: "wholesale" }, [{ id: 1, quantity: 3 }, { id: 1, quantity: 3 }])).rejects.toThrow("в наличии 5 шт.");
   });
 });
