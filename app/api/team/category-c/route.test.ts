@@ -10,6 +10,6 @@ it.each(["admin", "manager"])("%s sees December products even below twelve, with
   state.role = role; const r = await GET(); expect(r.status).toBe(200);
   expect(r.headers.get("cache-control")).toContain("no-store");
   expect(await r.json()).toMatchObject({ total: 1, items: [{ id: 1, stock: 5, categoryCMega: "Декабрь", barcodes: ["456", "123"] }] });
-  expect(db.product.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { categoryCMegaRef: CATEGORY_C_MEGA_DECEMBER } }));
+  expect(db.product.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { categoryCMegaRef: { in: [CATEGORY_C_MEGA_DECEMBER] } } }));
 });
 it.each(["", "customer", "picker"])("blocks %s before reading the internal catalogue", async role => { state.role = role; expect((await GET()).status).toBe(role ? 403 : 401); expect(db.product.findMany).not.toHaveBeenCalled(); });

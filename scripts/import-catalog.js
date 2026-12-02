@@ -1,5 +1,7 @@
 import { databasePoolUrl } from "./database-pool.js";
-import { categoryCMegaImport } from "./category-c.js";
+import { persistCategoryCValues } from "./category-c-settings.js";
+import { withPriceImportLock } from "./price-import-lock.js";
+import { categoryCMegaImport, categoryCMegaValues } from "./category-c.js";
 import { refreshWholesaleStock } from "./wholesale-stock-policy.js";
 import { PrismaClient } from "@prisma/client";
 import { XMLParser } from "fast-xml-parser";
@@ -110,6 +112,7 @@ async function main() {
 
   await importCategories(classifier.Группы?.Группа);
   await importBrands(classifier);
+  await persistCategoryCValues(prisma, categoryCMegaValues(classifier));
 
   const products = toArray(catalog.Товары?.Товар);
 
@@ -224,7 +227,7 @@ async function main() {
     await hideMissing(prisma, products.filter((p) => !isDeletedIn1C(p)).map((p) => String(p.Ид)), "каталог");
   }
 
-  console.log("Обновление доступного опту остатка:", JSON.stringify(await refreshWholesaleStock(prisma)));
+  console.log("Обновление доступного опту остатка:", JSON.stringify(await withPriceImportLock(() => refreshWholesaleStock(prisma))));
   console.log("Импорт категорий, брендов и товаров завершен");
 }
 

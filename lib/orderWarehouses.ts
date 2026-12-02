@@ -1,3 +1,4 @@
+import { loadCategoryCSettings } from "../scripts/category-c-settings.js";
 import { originalPerfumeCategories, shopReserve } from "../scripts/wholesale-stock-policy.js";
 import { prisma } from "@/lib/prisma";
 import { WHOLESALE_MIN_STOCK, isWholesaleType } from "@/lib/utils";
@@ -98,13 +99,14 @@ export async function shopAndStock(productIds: number[], knownTotals?: { id: num
 /** Each line's split: the picker's, or the rule's (`suggested`): the order's main source first */
 export async function orderSplits(items: { id: number; productId: number; quantity: number; warehouseQty?: unknown }[]) {
   const ids = [...new Set(items.map(i => i.productId))];
-  const [products, categories] = await Promise.all([
+  const [products, categories, categoryCSettings] = await Promise.all([
     prisma.product.findMany({ where: { id: { in: ids } }, select: { id: true, stock: true, categoryGuid: true, categoryGuid1C: true, categoryCMegaRef: true } }),
     prisma.category.findMany({ select: { guid: true, name: true, parentGuid: true } }),
+    loadCategoryCSettings(prisma),
   ]);
   const have = await shopAndStock(ids, products);
   const exempt = originalPerfumeCategories(categories);
-  const keeps = new Map(products.map(p => [p.id, shopReserve(p, exempt)]));
+  const keeps = new Map(products.map(p => [p.id, shopReserve(p, exempt, categoryCSettings)]));
   const out = new Map<number, Split & { suggested: boolean; shopQty: number; stockQty: number; onlyStock: boolean; primary: Primary; shopKeep: number }>();
   const primary = orderPrimary(items.map((it) => ({ qty: it.quantity, shopQty: have.get(it.productId)?.shop ?? 0, stockQty: have.get(it.productId)?.stock ?? 0, shopKeep: keeps.get(it.productId) ?? WHOLESALE_MIN_STOCK })));
   for (const it of items) {

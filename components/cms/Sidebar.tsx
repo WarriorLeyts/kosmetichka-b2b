@@ -20,6 +20,7 @@ export function CmsSidebar({ user, canAudit }: { user: { name: string; role: str
     { href: "/pages", label: "Страницы", icon: FileText },
     { href: "/banners", label: "Баннеры", icon: ImageIcon },
     { href: "/promo", label: "Акция", icon: BadgePercent },
+    ...(user.role === "admin" ? [{ href: "/category-c", label: "Категория С", icon: Package }] : []),
     { href: "/products", label: "Товары", icon: Package },
     { href: "/products/images", label: "Загрузка фото", icon: Upload },
     { href: "/seo", label: "Массовое SEO", icon: Search },

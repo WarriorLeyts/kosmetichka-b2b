@@ -17,11 +17,15 @@ export function priceImportDatabaseUrl(raw) {
 }
 
 /** One connection owns the lock for the entire import; the rollover uses this same lock. */
-export async function withPriceImportLock(work, env = process.env) {
+export async function withPriceImportLock(work, env = process.env, { wait = true } = {}) {
   const client = new pg.Client({ connectionString: priceImportDatabaseUrl(env.DATABASE_URL), connectionTimeoutMillis: 15_000, application_name: "kosmetichka-price-import-lock" });
   try {
     await client.connect();
-    await client.query("SELECT pg_advisory_lock(811202603)");
+    if (wait) await client.query("SELECT pg_advisory_lock(811202603)");
+    else {
+      const result = await client.query("SELECT pg_try_advisory_lock(811202603) AS locked");
+      if (!result.rows[0]?.locked) throw Object.assign(new Error("Идёт обмен с 1С. Повторите сохранение после его завершения."), { code: "PRICE_IMPORT_BUSY" });
+    }
     try { return await work(); }
     finally { await client.query("SELECT pg_advisory_unlock(811202603)"); }
   } finally { await client.end(); }
