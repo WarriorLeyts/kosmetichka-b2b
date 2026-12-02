@@ -1,4 +1,5 @@
 import { databasePoolUrl } from "./database-pool.js";
+import { categoryCMegaImport } from "./category-c.js";
 import { refreshWholesaleStock } from "./wholesale-stock-policy.js";
 import { PrismaClient } from "@prisma/client";
 import { XMLParser } from "fast-xml-parser";
@@ -143,6 +144,7 @@ async function main() {
       ]) ||
       null;
     const description = manualDescription.has(String(product.Ид)) ? null : description1C;
+    const categoryC = categoryCMegaImport(product, classifier, full);
     const man = manualCat.get(String(product.Ид));
     const cat1C = categoryGuid ? String(categoryGuid) : null;
     const brand1C = brandGuid ? String(brandGuid) : null;
@@ -154,6 +156,7 @@ async function main() {
         },
         update: {
           article: product.Код ? String(product.Код) : null,
+          ...categoryC,
           name: String(product.Наименование || ""),
           // Обновляем описание только если 1С прислала непустое значение
           ...(description !== null ? { description } : {}),
@@ -166,6 +169,7 @@ async function main() {
         create: {
           guid: String(product.Ид),
           article: product.Код ? String(product.Код) : null,
+          ...categoryC,
           name: String(product.Наименование || ""),
           description,
           barcode: String(product.Штрихкод || ""),
@@ -183,6 +187,7 @@ async function main() {
             where: { guid: String(product.Ид) },
             update: {
               article: product.Код ? String(product.Код) : null,
+              ...categoryC,
               name: String(product.Наименование || ""),
               ...(description !== null ? { description } : {}),
               barcode: String(product.Штрихкод || ""),
@@ -192,6 +197,7 @@ async function main() {
             create: {
               guid: String(product.Ид),
               article: product.Код ? String(product.Код) : null,
+              ...categoryC,
               name: String(product.Наименование || ""),
               description,
               barcode: String(product.Штрихкод || ""),

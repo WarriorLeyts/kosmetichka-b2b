@@ -98,7 +98,7 @@ export async function GET(
     }),
     prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, barcode: true, stock: true, barcodes: { select: { barcode: true, unitName: true }, orderBy: { barcode: "asc" } } },
+      select: { id: true, barcode: true, stock: true, categoryCMega: true, barcodes: { select: { barcode: true, unitName: true }, orderBy: { barcode: "asc" } } },
     }),
     maxmaStuckByOrder([order.id]),
   ]);
@@ -109,6 +109,7 @@ export async function GET(
     if (!productImages.has(img.productId)) productImages.set(img.productId, img.path);
   }
   const productBarcodes = new Map<number, string | null>();
+  const productCategoryC = new Map(productRows.map(p => [p.id, p.categoryCMega]));
   const productStock = new Map<number, number | null>();
   // every barcode of the product in 1С (ProductBarcode), shown with the order line
   const productAllBarcodes = new Map<number, { barcode: string; unitName: string | null }[]>();
@@ -207,6 +208,7 @@ export async function GET(
           id: item.id,
           productId: item.productId,
           productName: item.productName,
+          categoryCMega: productCategoryC.get(item.productId) ?? null,
           barcode: item.barcode ?? productBarcodes.get(item.productId) ?? null,
           barcodes: productAllBarcodes.get(item.productId) ?? [],
           quantity: item.quantity,

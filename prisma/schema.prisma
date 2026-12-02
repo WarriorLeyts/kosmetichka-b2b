@@ -94,6 +94,9 @@ model Product {
   brandManual     Boolean @default(false)
   categoryGuid1C  String?
   brandGuid1C     String?
+  /// Additional 1C property «Категория С МЕГА», staff only; December permits the final shop unit.
+  categoryCMega String?
+  categoryCMegaRef String?
 
   /// what a wholesaler may order: the shop («1. Мега Косметичка») minus the 12 it keeps + the warehouse (import-prices.js)
 
@@ -128,6 +131,7 @@ model Product {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([categoryCMegaRef])
   @@index([categoryGuid])
   @@index([updatedAt(sort: Desc)])
   @@index([salesCount(sort: Desc)])

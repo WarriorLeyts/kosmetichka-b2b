@@ -61,11 +61,13 @@ export async function GET(
       id: true,
       barcode: true,
       stock: true,
+      categoryCMega: true,
       images: { take: 1, select: { path: true } },
       // every barcode of the product in 1С — the scanner matches any of them
       barcodes: { select: { barcode: true } },
     },
   });
+  const categoryC = new Map(products.map(p => [p.id, p.categoryCMega]));
   const allBarcodes = new Map(products.map((p) => [p.id, p.barcodes.map((b) => b.barcode)]));
   const imageMap = new Map<number, string | null>();
   const barcodeMap = new Map<number, string | null>();
@@ -105,6 +107,7 @@ export async function GET(
         id: item.id,
         productId: item.productId,
         productName: item.productName,
+        categoryCMega: categoryC.get(item.productId) ?? null,
         barcode: item.barcode ?? barcodeMap.get(item.productId) ?? null,
         /** all barcodes of the product in 1С (the scanner checks each) */
         barcodes: allBarcodes.get(item.productId) ?? [],

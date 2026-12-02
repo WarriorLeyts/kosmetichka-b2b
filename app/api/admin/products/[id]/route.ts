@@ -27,6 +27,7 @@ export async function GET(
       article: true,
       guid: true,
       stock: true,
+      categoryCMega: true,
       images: { select: { id: true, path: true } },
       // read only: prices come from 1C (the staff app shows all four)
       prices: { select: { priceType: true, price: true } },
