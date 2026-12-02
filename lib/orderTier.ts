@@ -38,7 +38,7 @@ export async function repriceOrder(orderId: number): Promise<{ from: PriceType; 
   const campaign = await getCampaign();
   const products = await prisma.product.findMany({
     where: { id: { in: [...new Set(order.items.map((i) => i.productId))] } },
-    select: { id: true, guid: true, name: true, prices: { select: { priceType: true, price: true } } },
+    select: { id: true, guid: true, name: true, universalPromoRetail: true, prices: { select: { priceType: true, price: true } } },
   });
   const flat = new Map<number, FlatPrices>(
     products.map((p) => {

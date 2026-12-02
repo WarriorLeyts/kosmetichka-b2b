@@ -83,3 +83,8 @@ it("never turns an accepted free card into a paid card after campaign expiry", a
  expect(await repriceOrder(9)).toMatchObject({ to: "discount" });
  expect(db.orderItem.update).toHaveBeenCalledWith({ where: { id: 2 }, data: { price: 0, total: 0 } });
 });
+
+it("tier thresholds and repricing use the shared perfume price on an existing order",async()=>{
+ const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2026-11-20T12:00:00+03:00"));
+ try{db.order.findUnique.mockResolvedValue(order(56,{priceTier:"big_wholesale"}));db.product.findMany.mockImplementationOnce(async({select})=>[{id:5,universalPromoRetail:select.universalPromoRetail===true,prices:[{priceType:"retail",price:1200},{priceType:"discount",price:599},{priceType:"wholesale",price:499},{priceType:"big_wholesale",price:449},{priceType:"promo_retail",price:429}]}]);expect(await repriceOrder(9)).toMatchObject({from:"big_wholesale",to:"wholesale"});expect(db.orderItem.update).toHaveBeenCalledWith({where:{id:1},data:{price:429,total:24024}});}finally{clock.mockRestore();}
+});

@@ -106,7 +106,7 @@ async function editItems(request: NextRequest, { params }: Props) {
     const campaign = await getCampaign();
     const products = await prisma.product.findMany({
       where: { id: { in: newItems.map((ni) => Number(ni.productId)) } },
-      select: { id: true, guid: true, name: true, barcode: true, prices: { select: { priceType: true, price: true } }, variants: { select: { name: true } } },
+      select: { id: true, guid: true, name: true, barcode: true, universalPromoRetail: true, prices: { select: { priceType: true, price: true } }, variants: { select: { name: true } } },
     });
     const byId = new Map(products.map((p) => [p.id, p]));
     for (const ni of newItems) {
@@ -115,7 +115,7 @@ async function editItems(request: NextRequest, { params }: Props) {
       if (isCardProduct(p) || p.name === CARD_PRODUCT_NAME) return NextResponse.json({ error: "Для покупки карты используйте кнопку «Добавить карту Косметичка» и укажите данные владельца." }, { status: 400 });
       const pm = Object.fromEntries(p.prices.map((x) => [x.priceType, Number(x.price)]));
       const price = Math.round(
-        priceFor({ franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, type, Date.now(), campaign)
+        priceFor({ universalPromoRetail: p.universalPromoRetail, franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, type, Date.now(), campaign)
       );
       if (!price && type !== "franchise") return NextResponse.json({ error: `Цена для товара «${p.name}» не найдена` }, { status: 400 });
       ni.price = price;
