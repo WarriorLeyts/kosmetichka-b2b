@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { productJson } from "@/lib/productResponse";
-import { CATEGORY_C_MEGA_DECEMBER } from "@/scripts/category-c.js";
+import { categoryCPresentation } from "@/lib/categoryCSettings";
 import { ADMIN_MANAGER, requireStaff } from "../_auth";
 import { productImageUrl } from "../_shared";
 
@@ -8,8 +8,10 @@ import { productImageUrl } from "../_shared";
 export async function GET() {
   const auth = await requireStaff(ADMIN_MANAGER);
   if (!auth.ok) return auth.response;
+  const config = await categoryCPresentation();
+  if (!config.visible) return productJson({ config, total: 0, items: [] });
   const products = await prisma.product.findMany({
-    where: { categoryCMegaRef: CATEGORY_C_MEGA_DECEMBER },
+    where: { categoryCMegaRef: { in: config.valueRefs } },
     orderBy: [{ name: "asc" }, { id: "asc" }],
     select: {
       id: true, name: true, barcode: true, article: true, categoryCMega: true, wholesaleStock: true,
@@ -18,7 +20,7 @@ export async function GET() {
       prices: { where: { priceType: "retail" }, select: { price: true } },
     },
   });
-  return productJson({ total: products.length, items: products.map(p => ({
+  return productJson({ config, total: products.length, items: products.map(p => ({
     id: p.id, name: p.name, categoryCMega: p.categoryCMega ?? "Декабрь", stock: p.wholesaleStock,
     imageUrl: productImageUrl(p.images[0]?.path ?? null), retailPrice: p.prices[0]?.price ?? null,
     brand: p.brand?.name ?? null, article: p.article, barcodes: [p.barcode, ...p.barcodes.map(b => b.barcode)].filter(Boolean),

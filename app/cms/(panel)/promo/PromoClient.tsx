@@ -92,6 +92,7 @@ export function PromoClient({ canEdit }: { canEdit: boolean }) {
         subtitle="Подготовьте условия и оформление в черновике, проверьте расчёт и опубликуйте. Даты — по Москве. Цены товаров загружаются из 1С."
         actions={
           <>
+            {canEdit ? <Link href="/category-c" className="inline-flex h-10 items-center rounded-lg border border-neutral-300 px-4 text-sm text-neutral-800">Категория С</Link> : null}
             <Badge tone={status.tone}>После публикации: {status.text}</Badge>
             {canEdit ? (
               <><Btn onClick={() => save("draft")} loading={busy} disabled={!dirty}>Сохранить черновик</Btn>

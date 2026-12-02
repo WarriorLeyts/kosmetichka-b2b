@@ -1,4 +1,4 @@
-import { CATEGORY_C_MEGA_DECEMBER } from './category-c.js';
+import { CATEGORY_C_DEFAULTS, loadCategoryCSettings } from './category-c-settings.js';
 import { wholesaleAvailable, WHOLESALE_SHOP_KEEP } from './onec-helpers.js';
 
 /** 1C category «Парфюм оригинал». Product names/brands never grant the exception. */
@@ -18,14 +18,16 @@ export function originalPerfumeCategories(categories) {
 }
 
 /** Original perfume and MEGA Category C December can use the final shop unit. */
-export function shopReserve(product, categories) {
-  return product.categoryCMegaRef === CATEGORY_C_MEGA_DECEMBER || categories.has(product.categoryGuid) || categories.has(product.categoryGuid1C) ? 0 : WHOLESALE_SHOP_KEEP;
+export function shopReserve(product, categories, settings = CATEGORY_C_DEFAULTS) {
+  return (settings.sellEntireStock && settings.valueRefs.includes(product.categoryCMegaRef)) || categories.has(product.categoryGuid) || categories.has(product.categoryGuid1C) ? 0 : WHOLESALE_SHOP_KEEP;
 }
 
 /** Refresh materialised availability after classification changes or initial policy rollout.
  * Does not change physical stock, prices, visibility or send restock messages. CAS avoids replacing
  * a stock value concurrently updated by the next 1C exchange. */
-export async function refreshWholesaleStock(db, { onlyOriginal = false } = {}) {
+/** @param {any} db @param {{ onlyOriginal?: boolean, settings?: {visible: boolean, valueRefs: string[], sellEntireStock: boolean} }} options */
+export async function refreshWholesaleStock(db, { onlyOriginal = false, settings } = {}) {
+  const policy = settings ?? await loadCategoryCSettings(db);
   const categories = originalPerfumeCategories(await db.category.findMany({ select: { guid: true, name: true, parentGuid: true } }));
   const rows = await db.product.findMany({
     ...(onlyOriginal ? { where: { OR: [{ categoryGuid: { in: [...categories] } }, { categoryGuid1C: { in: [...categories] } }] } } : {}),
@@ -34,7 +36,7 @@ export async function refreshWholesaleStock(db, { onlyOriginal = false } = {}) {
   let changed = 0, skipped = 0;
   for (const product of rows) {
     const split = product.warehouseStock.length ? product.warehouseStock.map(w => ({ guid: w.warehouseGuid, qty: w.qty })) : null;
-    const available = !(Number(product.stock) > 0) ? 0 : wholesaleAvailable(product.stock, split, undefined, shopReserve(product, categories));
+    const available = !(Number(product.stock) > 0) ? 0 : wholesaleAvailable(product.stock, split, undefined, shopReserve(product, categories, policy));
     if (available === product.wholesaleStock) continue;
     const result = await db.product.updateMany({ where: { id: product.id, stock: product.stock, wholesaleStock: product.wholesaleStock, ...(product.categoryCMegaRef !== undefined ? { categoryCMegaRef: product.categoryCMegaRef } : {}) }, data: { wholesaleStock: available } });
     changed += result.count; skipped += 1 - result.count;

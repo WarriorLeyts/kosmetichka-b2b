@@ -11,6 +11,7 @@ import nodePath from "path";
 import { normalizePriceType } from "./price-types.js";
 import { campaignFromSettings, preserveCampaignPrices } from "./campaign-policy.js";
 import { planPriceImport, PROMO_SELECTION_KEY, readPromoPriceSelection } from "./promo-price-import.js";
+import { loadCategoryCSettings } from "./category-c-settings.js";
 import { withPriceImportLock } from "./price-import-lock.js";
 import { hideMissing, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
@@ -253,6 +254,7 @@ async function main() {
   const existingSplit = anySplit ? await loadWarehouseRows(offers.map((o) => o.Ид)) : new Map();
   if (anySplit) await ensureWarehouses(packageData, splits);
 
+  const categoryCSettings = await loadCategoryCSettings(prisma);
   const reserveCategories = originalPerfumeCategories(await prisma.category.findMany({ select: { guid: true, name: true, parentGuid: true } }));
   // Read the same pricing window as the site. A normal exchange must not cancel a running campaign.
   const promoSettings = await prisma.cmsSetting.findUnique({ where: { key: "promo" }, select: { value: true } });
@@ -307,7 +309,7 @@ async function main() {
     const split = splits[offerIndex];
     const newStock = offerTotalStock(offer, split);
     // The shop reserve is 0 for original perfume or MEGA Category C December, otherwise 12; warehouses give everything.
-    const newWholesale = wholesaleAvailable(newStock, split, undefined, shopReserve(product, reserveCategories));
+    const newWholesale = wholesaleAvailable(newStock, split, undefined, shopReserve(product, reserveCategories, categoryCSettings));
     if (product.stock !== newStock || product.wholesaleStock !== newWholesale) {
       await prisma.product.update({ where: { guid: productGuid }, data: { stock: newStock, wholesaleStock: newWholesale } });
       changedStock++;

@@ -1,3 +1,4 @@
+import { categoryCPresentation } from "@/lib/categoryCSettings";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ORDER_STATUS_LABELS } from "@/lib/orderStatus";
@@ -61,6 +62,7 @@ export async function GET(request: Request) {
       wholesaleTrackingSince: trackingSince, wholesaleHistoryPartial: historyPartial };
   }
   return NextResponse.json({
+    categoryC: await categoryCPresentation(),
     period: range.period, periodFrom: range.from?.toISOString() ?? null, periodTo: range.to.toISOString(),
     summary: { ordersCount: groups.reduce((n, g) => n + g._count.id, 0), revenue,
       averageOrder: completedCount ? Math.round(revenue / completedCount) : 0,
