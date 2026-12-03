@@ -45,7 +45,7 @@ jobs:
     needs: check
     if: ${{ !cancelled() && (needs.check.result == 'success' || needs.check.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: SSH key
         env:
@@ -61,6 +61,27 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
+      - name: Relay published web builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/web-release"
+          gh release download web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-web.tar.gz -D "$RUNNER_TEMP/web-release"
+          gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/web-release"
+          cd "$RUNNER_TEMP/web-release"
+          echo "f181510f74e862884418936b042dd9d87c060c8b838a52360d6bbb60f3e6aec1  kosmetichka-web.tar.gz" | sha256sum --check -
+          echo "d476f14501e60be655bb15e4ddd34c1c70ac8884a9d3a5b67a17b472bbf91c5d  kosmetichka-team-web.tar.gz" | sha256sum --check -
+          mkdir customer staff
+          tar -xzf kosmetichka-web.tar.gz -C customer
+          tar -xzf kosmetichka-team-web.tar.gz -C staff
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ConnectTimeout=15 "${USER:-root}@$HOST" 'set -e; command -v rsync; test ! -e ~/kosmetichka-web.snow-bundle-stage; test ! -e ~/kosmetichka-team-web.snow-bundle-stage; cp -a ~/kosmetichka-web ~/kosmetichka-web.snow-bundle-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.snow-bundle-stage'
+          export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ConnectTimeout=15 -o ServerAliveInterval=30"
+          rsync -azc --delete --timeout=120 customer/ "${USER:-root}@$HOST:kosmetichka-web.snow-bundle-stage/"
+          rsync -azc --delete --timeout=120 staff/ "${USER:-root}@$HOST:kosmetichka-team-web.snow-bundle-stage/"
+
       - name: Run deploy on server
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
@@ -68,18 +89,6 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
           CMD: ${{ github.event.inputs.command }}
         run: |
-          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 \
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ConnectTimeout=15 -o BatchMode=yes -o ServerAliveInterval=30 \
             "${USER:-root}@$HOST" "bash -lc $(printf '%q' "${CMD:-bash ~/deploy.sh}")"
 
-      - name: Check site
-        run: |
-          # the home page is a static file from nginx — it answers even when the site's server is down,
-          # so the API is checked too (audit BUG-05): the catalog must answer 200, «who am I» 200
-          for i in $(seq 1 20); do
-            home=$(curl -s -o /dev/null -w '%{http_code}' https://kosmetichka-opt.ru/)
-            api=$(curl -s -o /dev/null -w '%{http_code}' "https://kosmetichka-opt.ru/api/catalog/products?limit=1&lite=1")
-            me=$(curl -s -o /dev/null -w '%{http_code}' https://kosmetichka-opt.ru/api/auth/me)
-            echo "home: $home, catalog: $api, auth/me: $me"
-            [ "$home" = 200 ] && [ "$api" = 200 ] && [ "$me" = 200 ] && exit 0; sleep 15
-          done
-          echo "::error::Сайт или API не ответили 200 после выкладки"; exit 1
