@@ -107,6 +107,8 @@ export async function GET(
         id: item.id,
         productId: item.productId,
         productName: item.productName,
+        giftBundleId: item.giftBundleId ?? null,
+        giftRole: item.giftRole ?? null,
         categoryCMega: categoryC.get(item.productId) ?? null,
         barcode: item.barcode ?? barcodeMap.get(item.productId) ?? null,
         /** all barcodes of the product in 1С (the scanner checks each) */

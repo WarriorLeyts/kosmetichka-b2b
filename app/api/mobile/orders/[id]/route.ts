@@ -67,6 +67,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       id: item.id,
       productId: item.productId,
       productName: item.productName,
+        giftBundleId: item.giftBundleId ?? null,
+        giftRole: item.giftRole ?? null,
       variantName: item.variantName,
       barcode: item.barcode,
       quantity: item.quantity,

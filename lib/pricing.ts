@@ -1,3 +1,4 @@
+import { cartBundlePrice } from "./perfumeBundle";
 import { LEGACY_CAMPAIGN, campaignActive, campaignPercent, type Campaign } from "./campaign";
 /**
  * Centralised pricing logic (the apps keep an identical copy in src/pricing.ts).
@@ -29,6 +30,8 @@ export function bigWholesaleMinOrder(now = Date.now(), campaign: Campaign = LEGA
 
 /** The matching 1C promotional price; a missing / zero price keeps the regular tariff. */
 export function promotionalPrice(product: any, type: PriceType, now = Date.now(), campaign: Campaign = LEGACY_CAMPAIGN): number | null {
+  const bundle = cartBundlePrice(product, campaign, now);
+  if (bundle !== null) return bundle;
   if (type === "franchise") return null;
   if (!pricingCampaignActive(now, campaign) || !campaign.usePromoPrices) return null;
   const sharedRetail = Number(product.promoRetailPrice);
@@ -75,6 +78,8 @@ export function priceTypeLabel(type: PriceType): string {
  *   крупный опт → опт → розница, опт → розница, скидка / гость → розница.
  */
 export function priceFor(product: any, type: PriceType, now = Date.now(), campaign: Campaign = LEGACY_CAMPAIGN): number {
+  const bundle = cartBundlePrice(product, campaign, now);
+  if (bundle !== null) return bundle;
   // Missing franchise prices are pending in 1C, never a different tariff or a free item.
   if (type === "franchise") {
     const value = Number((product.regularPrices ?? product).franchisePrice);
@@ -164,7 +169,8 @@ export function nextPriceTier(
 /** Checkout minimums are independent of the thresholds for wholesale price tiers. */
 export const WHOLESALE_CHECKOUT_MIN_ORDER = 1000;
 export const RETAIL_MIN_ORDER = 1000;
-export function minOrderFor(customer: { priceType?: string | null } | null, items: { quantity?: number | string; cardRegistration?: unknown }[] = [], pendingPrices = false): number {
+export function minOrderFor(customer: { priceType?: string | null } | null, items: { quantity?: number | string; cardRegistration?: unknown; giftBundleId?: string | null }[] = [], pendingPrices = false): number {
+  if (items.some(i => i.giftBundleId)) return 999;
   if (customer?.priceType === "franchise") return pendingPrices ? 0 : WHOLESALE_CHECKOUT_MIN_ORDER;
   if (["wholesale", "big_wholesale"].includes(customer?.priceType ?? "")) return WHOLESALE_CHECKOUT_MIN_ORDER;
   if (!["retail", "discount"].includes(customer?.priceType ?? "")) return 0;
@@ -239,6 +245,6 @@ export function wholesaleMinOrder(now = Date.now(), campaign: Campaign = LEGACY_
 }
 
 /** Unknown franchise prices are completed by the manager in 1C; the known subtotal is provisional. */
-export function hasPendingFranchisePrices(items: { franchisePrice?: number | null; regularPrices?: { franchisePrice?: number | null } }[], customer: { priceType?: string | null } | null): boolean {
-  return customer?.priceType === "franchise" && items.some(p => priceFor(p, "franchise") <= 0);
+export function hasPendingFranchisePrices(items: { giftBundleId?: string | null; franchisePrice?: number | null; regularPrices?: { franchisePrice?: number | null } }[], customer: { priceType?: string | null } | null): boolean {
+  return customer?.priceType === "franchise" && items.some(p => !p.giftBundleId && priceFor(p, "franchise") <= 0);
 }

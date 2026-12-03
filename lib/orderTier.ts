@@ -1,3 +1,4 @@
+import { storedBundlePrice } from "./perfumeBundle";
 import { getCampaign } from "./campaignSettings";
 import { withFlatPrices } from "./utils";
 import { prisma } from "@/lib/prisma";
@@ -48,7 +49,7 @@ export async function repriceOrder(orderId: number): Promise<{ from: PriceType; 
   // a product no longer in the catalogue keeps its line price for every tier
   const cart = order.items.map((i) => {
     const f = flat.get(i.productId);
-    return f ? { ...f, quantity: i.quantity } : { retailPrice: i.price, discountPrice: i.price, wholesalePrice: i.price, bigWholesalePrice: i.price, quantity: i.quantity };
+    return i.giftBundleId ? { retailPrice: i.price, discountPrice: i.price, wholesalePrice: i.price, bigWholesalePrice: i.price, quantity: i.quantity } : f ? { ...f, quantity: i.quantity } : { retailPrice: i.price, discountPrice: i.price, wholesalePrice: i.price, bigWholesalePrice: i.price, quantity: i.quantity };
   });
   const cardIds = new Set(products.filter(isCardProduct).map(p => p.id));
   const hasPurchase = order.items.some(i => cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME);
@@ -62,7 +63,7 @@ export async function repriceOrder(orderId: number): Promise<{ from: PriceType; 
   await prisma.$transaction([
     ...order.items.map((i) => {
       const f = flat.get(i.productId);
-      const price = retailPurchase && (cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME) ? i.price === 0 ? 0 : CARD_PRICE : f ? Math.round(priceFor(f, to, Date.now(), campaign)) || i.price : i.price;
+      const price = storedBundlePrice(i) ?? (retailPurchase && (cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME) ? i.price === 0 ? 0 : CARD_PRICE : f ? Math.round(priceFor(f, to, Date.now(), campaign)) || i.price : i.price);
       return prisma.orderItem.update({ where: { id: i.id }, data: { price, total: price * i.quantity } });
     }),
     prisma.order.update({ where: { id: orderId }, data: { priceTier: to, ...(retailPurchase && !hasPurchase ? { comment: order.comment?.split("\n").filter(line => !line.startsWith(registrationPrefix)).join("\n") || null } : {}) } }),

@@ -210,6 +210,8 @@ export async function GET(
           id: item.id,
           productId: item.productId,
           productName: item.productName,
+        giftBundleId: item.giftBundleId ?? null,
+        giftRole: item.giftRole ?? null,
           categoryCMega: productCategoryC.get(item.productId) ?? null,
           barcode: item.barcode ?? productBarcodes.get(item.productId) ?? null,
           barcodes: productAllBarcodes.get(item.productId) ?? [],

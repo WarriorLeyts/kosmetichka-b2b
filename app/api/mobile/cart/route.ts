@@ -18,7 +18,7 @@ function cleanLine(raw: unknown): Record<string, unknown> | null {
   const cartKey = typeof l.cartKey === "string" ? l.cartKey.slice(0, 60) : "";
   if (!Number.isInteger(id) || id <= 0 || !cartKey || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100_000) return null;
   const out: Record<string, unknown> = { id, cartKey, quantity };
-  for (const k of ["name", "barcode", "article", "variantName", "variantImageUrl"]) if (typeof l[k] === "string") out[k] = (l[k] as string).slice(0, 500);
+  for (const k of ["name", "barcode", "article", "variantName", "variantImageUrl", "giftBundleId", "giftRole"]) if (typeof l[k] === "string") out[k] = (l[k] as string).slice(0, 500);
   for (const k of ["stock", "minOrderQty", "retailPrice", "discountPrice", "wholesalePrice", "bigWholesalePrice", "variantId"]) if (typeof l[k] === "number" && Number.isFinite(l[k])) out[k] = l[k];
   if (Array.isArray(l.images)) out.images = (l.images as unknown[]).slice(0, 1).filter((x) => x && typeof x === "object" && typeof (x as { path?: unknown }).path === "string").map((x) => ({ path: String((x as { path: string }).path).slice(0, 300) }));
   if (l.brand && typeof l.brand === "object" && typeof (l.brand as { name?: unknown }).name === "string") out.brand = { name: String((l.brand as { name: string }).name).slice(0, 200) };

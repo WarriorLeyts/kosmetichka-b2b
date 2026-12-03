@@ -1,3 +1,4 @@
+import { validatedBundleLines } from "./perfumeBundleValidation";
 import { cardPurchaseState, CardAlreadyOrderedError } from "./cardPurchaseState";
 import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
 import { visibleBrandsWhere } from "@/lib/brandVisibility";
@@ -18,6 +19,8 @@ export const MAX_LINE_QTY = 9999;
 export type OrderItemInput = {
   id: number | string;
   quantity: number | string;
+  giftBundleId?: string;
+  giftRole?: string;
   cardRegistration?: { fullName: string; birthDate: string; free?: true };
   variantId?: number;
   variantName?: string | null;
@@ -26,6 +29,8 @@ export type OrderItemInput = {
 
 /** A cart line priced server-side — the OrderItem data (plus `sku` for MAXMA). */
 export type PricedLine = {
+  giftBundleId?: string;
+  giftRole?: "paid" | "gift";
   productId: number;
   productName: string;
   barcode: string | null;
@@ -77,6 +82,7 @@ export async function priceOrder(
   });
 
   const productById = new Map(products.map((product) => [product.id, product]));
+  const bundles = validatedBundleLines(items, productById, campaign, now);
   const cardProducts = products.filter(isCardProduct);
   const cardInputs = items.filter((i) => cardProducts.some((p) => p.id === Number(i.id)));
   if (items.some((i) => i.cardRegistration && !cardInputs.includes(i))) throw new Error("Данные карты переданы для другого товара");
@@ -87,11 +93,12 @@ export async function priceOrder(
 
 
   // Build flat product representations for effectivePriceType calculation
-  let cartForPricing = items.map((item) => {
+  let cartForPricing = items.map((item, index) => {
     const product = productById.get(Number(item.id));
     return {
       ...withFlatPrices(product ?? { prices: [] }, campaign, customer.priceType === "franchise"),
       ...(product && isCardProduct(product) ? { retailPrice: CARD_PRICE, discountPrice: CARD_PRICE, wholesalePrice: CARD_PRICE, bigWholesalePrice: CARD_PRICE, regularPrices: { retailPrice: CARD_PRICE, discountPrice: CARD_PRICE, wholesalePrice: CARD_PRICE, bigWholesalePrice: CARD_PRICE }, promoRetailPrice: null, promoDiscountPrice: null, promoWholesalePrice: null, promoBigWholesalePrice: null } : {}),
+      ...bundles[index],
       quantity: Math.max(1, Math.floor(Number(item.quantity) || 1)),
     };
   });
@@ -132,7 +139,7 @@ export async function priceOrder(
 
     // as in priceFor(): a missing / zero price falls back — big wholesale → wholesale → retail
     const price = isCardProduct(product) ? cardOffer.cardPrice : priceFor(cartForPricing[index], appliedPriceType, now, campaign);
-    if (price <= 0 && appliedPriceType !== "franchise" && !isCardProduct(product)) {
+    if (price <= 0 && appliedPriceType !== "franchise" && !isCardProduct(product) && !bundles[index].giftBundleId) {
       throw new Error(`Цена для товара «${product.name}» не найдена. Обратитесь к менеджеру.`);
     }
     const quantity = Math.floor(Number(item.quantity));
@@ -171,6 +178,7 @@ export async function priceOrder(
     }
 
     return {
+      ...bundles[index],
       productId: product.id,
       productName: isCardProduct(product) ? CARD_PRODUCT_NAME : product.name,
       barcode: product.barcode || null,

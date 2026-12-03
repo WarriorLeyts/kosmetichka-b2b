@@ -87,6 +87,8 @@ export async function GET(request: Request) {
             barcode: true,
             quantity: true,
             price: true,
+            giftBundleId: true,
+            giftRole: true,
             total: true,
             discount: true,
             bonusDiscount: true,
