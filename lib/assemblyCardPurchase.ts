@@ -1,3 +1,4 @@
+import { storedBundlePrice } from "./perfumeBundle";
 import { assertCanPurchaseCard } from "./cardPurchaseState";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -28,7 +29,7 @@ export async function assemblyCardOffer(orderId: number) {
   const goods = order.items.map(i => {
     const product = byId.get(i.productId);
     if (!product) throw new CardPurchaseError("Не удалось проверить актуальные цены. Обновите заказ.", 409);
-    return { ...withFlatPrices(product, campaign), quantity: i.quantity };
+    return { ...withFlatPrices(product, campaign), ...(i.giftBundleId ? { giftBundleId: i.giftBundleId, giftRole: i.giftRole } : {}), quantity: i.quantity };
   });
   return freeCardOffer(goods, order.customer, campaign);
 }
@@ -48,14 +49,14 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
   const campaign = await getCampaign();
   const products = await prisma.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, guid: true, prices: { select: { priceType: true, price: true } } } });
   const byId = new Map(products.map(p => [p.id, p]));
-  const offer = freeCardOffer(order.items.map(i => ({ ...withFlatPrices(byId.get(i.productId) ?? { prices: [] }, campaign), quantity: i.quantity })), customer, campaign);
+  const offer = freeCardOffer(order.items.map(i => ({ ...withFlatPrices(byId.get(i.productId) ?? { prices: [] }, campaign), giftBundleId: i.giftBundleId, giftRole: i.giftRole, quantity: i.quantity })), customer, campaign);
   const cardPrice = offer.cardPrice;
   if (registration.free && !offer.eligible) throw new CardPurchaseError("Бесплатная карта больше недоступна для этой суммы или акция закончилась. Обновите условия перед добавлением карты.", 409);
   const lines = order.items.map(i => {
     const product = byId.get(i.productId);
     if (!product) throw new CardPurchaseError(`Не удалось найти актуальную цену товара «${i.productName}». Заказ не изменён.`, 409);
-    const price = Math.round(priceFor(withFlatPrices(product, campaign), "discount", Date.now(), campaign));
-    if (!Number.isFinite(price) || price <= 0) throw new CardPurchaseError(`Не найдена цена товара «${i.productName}». Заказ не изменён.`, 409);
+    const price = storedBundlePrice(i) ?? Math.round(priceFor(withFlatPrices(product, campaign), "discount", Date.now(), campaign));
+    if (!Number.isFinite(price) || (price <= 0 && !i.giftBundleId)) throw new CardPurchaseError(`Не найдена цена товара «${i.productName}». Заказ не изменён.`, 409);
     return { sku: product.guid || String(i.productId), productName: i.productName, price, quantity: i.quantity, total: price * i.quantity };
   });
   let calc: LoyaltyResult | null = null;

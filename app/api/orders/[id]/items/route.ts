@@ -1,3 +1,4 @@
+import { expandBundleRemovals } from "@/lib/perfumeBundle";
 import { NextResponse } from "next/server";
 import { pricingCustomer } from "@/lib/siteMode";
 import { cookies } from "next/headers";
@@ -47,11 +48,14 @@ async function editItems(request: Request, { params }: { params: Promise<{ id: s
     newItems?: { id: number; quantity: number; variantName?: string | null; variantImageUrl?: string | null }[];
   };
   const updates = Array.isArray(body.items) ? body.items : [];
-  const removeIds = (Array.isArray(body.removeIds) ? body.removeIds : []).map(Number);
+  let removeIds = (Array.isArray(body.removeIds) ? body.removeIds : []).map(Number);
   const added = Array.isArray(body.newItems) ? body.newItems : [];
   if (updates.length + removeIds.length + added.length > 500) {
     return NextResponse.json({ error: "Слишком много изменений сразу" }, { status: 400 });
   }
+
+  removeIds = expandBundleRemovals(order.items, removeIds);
+  if (updates.some(u => { const line = order.items.find(i => i.id === Number(u.id)); return line?.giftBundleId && !removeIds.includes(line.id) && (Number(u.quantity) !== line.quantity || ("variantName" in u && u.variantName !== line.variantName)); })) return NextResponse.json({ error: "Набор «1+2» меняется целиком: удалите его и выберите три аромата заново." }, { status: 400 });
 
   const byId = new Map(order.items.map((i) => [i.id, i]));
   for (const u of updates) {
@@ -87,7 +91,7 @@ async function editItems(request: Request, { params }: { params: Promise<{ id: s
   const extraQty = new Map<number, number>();
   const newLines: PricedLine[] = [];
   for (const line of priced) {
-    const same = kept.find((k) => k.productId === line.productId && (k.variantName ?? null) === (line.variantName ?? null));
+    const same = kept.find((k) => !k.giftBundleId && k.productId === line.productId && (k.variantName ?? null) === (line.variantName ?? null));
     if (same) extraQty.set(same.id, (extraQty.get(same.id) ?? 0) + line.quantity);
     else newLines.push(line);
   }

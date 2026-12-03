@@ -1,6 +1,6 @@
 /** Zero prices on a franchise order mean pending 1C pricing, never a free sale. */
-export function pendingFranchiseOrder(order: { priceType?: string | null; priceTier?: string | null; items?: { price: number }[] }) {
-  return (order.priceTier ?? order.priceType) === "franchise" && !!order.items?.some(i => i.price <= 0);
+export function pendingFranchiseOrder(order: { priceType?: string | null; priceTier?: string | null; items?: { price: number; giftBundleId?: string | null }[] }) {
+  return (order.priceTier ?? order.priceType) === "franchise" && !!order.items?.some(i => i.price <= 0 && !i.giftBundleId);
 }
 
 /** Saved lists may contain an old privileged snapshot; removing access hides it on every device. */

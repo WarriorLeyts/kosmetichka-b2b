@@ -469,6 +469,10 @@ model OrderItem {
   // Discount from spent MAXMA bonuses for this line, whole roubles (to pay = total - discount - bonusDiscount)
   bonusDiscount Int   @default(0)
 
+  /// Atomic 1+2 bundle, priced on the server: paid 999, two gifts 0.
+  giftBundleId String?
+  giftRole String?
+
   variantName     String?
   variantImageUrl String?
 

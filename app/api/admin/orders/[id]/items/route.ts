@@ -1,3 +1,4 @@
+import { expandBundleRemovals } from "@/lib/perfumeBundle";
 import { getCampaign } from "@/lib/campaignSettings";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
@@ -73,11 +74,14 @@ async function editItems(request: NextRequest, { params }: Props) {
     const card = linked.card;
     addedQuantity = Number(body.chatProduct ? body.chatProduct.quantity : card._t === "product-request" ? card.quantity : NaN);
     if (typeof body.chatProduct?.quantity === "boolean" || !Number.isInteger(addedQuantity) || addedQuantity < 1 || addedQuantity > 10000) return NextResponse.json({ error: "Укажите целое количество от 1 до 10 000" }, { status: 400 });
-    const line = order.items.find(i => i.productId === card.id && (i.variantName || null) === (card.variantName || null));
+    const line = order.items.find(i => !i.giftBundleId && i.productId === card.id && (i.variantName || null) === (card.variantName || null));
     removeIds = [];
     updates = line ? [{ id: line.id, quantity: line.quantity + addedQuantity, price: line.price }] : [];
     newItems = line ? [] : [{ productId: card.id, productName: card.name, quantity: addedQuantity, price: 0, variantName: card.variantName, variantImageUrl: card.variantName ? card.imagePath : null }];
   }
+
+  removeIds = expandBundleRemovals(order.items, removeIds);
+  if (updates.some(u => { const line = order.items.find(i => i.id === Number(u.id)); return line?.giftBundleId && !removeIds.includes(line.id) && (Number(u.quantity) !== line.quantity || ("variantName" in u && u.variantName !== line.variantName)); })) return NextResponse.json({ error: "Набор «1+2» меняется целиком: удалите его и выберите три аромата заново." }, { status: 400 });
 
   const orderItemIds = new Set(order.items.map((i) => i.id));
   if (updates.some(u => order.items.find(i => i.id === u.id)?.productName === CARD_PRODUCT_NAME && !removeIds.includes(u.id) && Number(u.quantity) !== 1)) return NextResponse.json({ error: "В заказе может быть только одна карта «Косметичка»." }, { status: 400 });

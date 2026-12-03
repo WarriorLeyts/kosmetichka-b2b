@@ -57,3 +57,11 @@ describe("continuing a collected order", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 });
+
+it("one missing gift removes the complete bundle, preserving unrelated merchandise",async()=>{
+ const group="z26-test-missing";
+ state.items=state.items.slice(0,4).map((x,n)=>({...x,quantity:1,price:n===0?999:n<3?0:100,total:n===0?999:n<3?0:100,...(n<3?{giftBundleId:group,giftRole:n?"gift":"paid"}:{})}));
+ state.items[1].check!.status="out_of_stock";
+ await apply();
+ expect(state.items.map(i=>i.id)).toEqual([4]);
+});

@@ -1,3 +1,4 @@
+import { orderSums } from "@/lib/orderPricing";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { logOrderChanges, summarizeRows } from "@/lib/orderChanges";
@@ -142,7 +143,7 @@ async function syncOrder(orderId: number, dealId: number | null, webhookUrl: str
             orderItemsByName.get(rowName.toLowerCase()) ??
             null;
 
-          if (!orderItem || updatedIds.has(orderItem.id)) continue;
+          if (!orderItem || orderItem.giftBundleId || updatedIds.has(orderItem.id)) continue;
           updatedIds.add(orderItem.id);
 
           if (price > 0 && quantity > 0) {
@@ -177,6 +178,7 @@ async function syncOrder(orderId: number, dealId: number | null, webhookUrl: str
           }
         }
 
+        if (order.items.some(i => i.giftBundleId)) newTotal = orderSums(await prisma.orderItem.findMany({ where: { orderId } })).total;
         if (isMaxmaOrder(order)) {
           // MAXMA recalculates the promo discount / bonuses for the new items
           if (itemsChanged) {

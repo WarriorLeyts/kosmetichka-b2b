@@ -88,3 +88,15 @@ it("tier thresholds and repricing use the shared perfume price on an existing or
  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2026-11-20T12:00:00+03:00"));
  try{db.order.findUnique.mockResolvedValue(order(56,{priceTier:"big_wholesale"}));db.product.findMany.mockImplementationOnce(async({select})=>[{id:5,universalPromoRetail:select.universalPromoRetail===true,prices:[{priceType:"retail",price:1200},{priceType:"discount",price:599},{priceType:"wholesale",price:499},{priceType:"big_wholesale",price:449},{priceType:"promo_retail",price:429}]}]);expect(await repriceOrder(9)).toMatchObject({from:"big_wholesale",to:"wholesale"});expect(db.orderItem.update).toHaveBeenCalledWith({where:{id:1},data:{price:429,total:24024}});}finally{clock.mockRestore();}
 });
+
+// A committed bundle survives campaign expiry and a wholesale tariff change.
+it("keeps the paid999 and gift0 prices when the wholesale tier changes", async () => {
+ const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse("2027-01-02T12:00:00Z"));
+ try {
+  const existing={...order(56,{priceTier:"big_wholesale"}),items:[{...order(56).items[0],id:1,giftBundleId:"z26-existing-test",giftRole:"paid",quantity:1,price:999,total:999},{...order(56).items[0],id:2,giftBundleId:"z26-existing-test",giftRole:"gift",quantity:1,price:0,total:0},{...order(56).items[0],id:3,giftBundleId:"z26-existing-test",giftRole:"gift",quantity:1,price:0,total:0}]};
+  db.order.findUnique.mockResolvedValue(existing);
+  await repriceOrder(9);
+  expect(db.orderItem.update).toHaveBeenCalledWith({where:{id:1},data:{price:999,total:999}});
+  expect(db.orderItem.update).toHaveBeenCalledWith({where:{id:2},data:{price:0,total:0}});
+ } finally {clock.mockRestore();}
+});

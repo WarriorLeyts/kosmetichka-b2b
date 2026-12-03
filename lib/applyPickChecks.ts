@@ -56,6 +56,8 @@ export async function applyPickChecks(orderId: number, actor: { id: number; name
   if (!order) return { changed: [], emptied: false };
 
   const plan = order.items.map((i) => ({ item: i, qty: i.check ? pickedQuantity(i.quantity, i.check.status, i.check.availableQty) : i.quantity }));
+  const brokenBundles = new Set(plan.filter(p => p.item.giftBundleId && p.qty !== p.item.quantity).map(p => p.item.giftBundleId));
+  for (const row of plan) if (row.item.giftBundleId && brokenBundles.has(row.item.giftBundleId)) row.qty = 0;
   if (plan.every((p) => p.qty === p.item.quantity)) return { changed: [], emptied: false };
   // nothing at all is left: leave the order as it is — the manager replaces the products or cancels it
   if (plan.every((p) => p.qty === 0)) return { changed: [], emptied: true };
