@@ -15,8 +15,8 @@ export function aggregateAssortmentLines(items) {
   return [...groups.values()];
 }
 export function assortmentComment(items = []) {
-  const gifts = items.filter(i => i.giftBundleId).map(i => `${i.productName} — ${i.giftRole === "gift" ? "подарок, 0 руб." : "покупка, 999 руб."} (${i.quantity} шт.)`);
-  const giftText = gifts.length ? `Акция 1+2: ${gifts.join("; ")}` : "";
+  const gifts = items.filter(i => i.giftBundleId).map(i => `${i.productName} — ${i.giftRole === "gift" ? "подарок в составе набора" : "покупка в составе набора"} (${i.quantity} шт.)`);
+  const giftText = gifts.length ? `Акция 1+2: на сайте набор 999 руб. (покупка и два подарка); в 1С стоимость распределена по 333 руб. за флакон. ${gifts.join("; ")}` : "";
   const variants = items.filter(i => i.variantName).map(i => `${i.productName}: ${i.variantName} — ${i.quantity} шт.`);
   return [variants.length ? `Ассортимент: ${variants.join("; ")}` : "", giftText].filter(Boolean).join(" | ");
 }

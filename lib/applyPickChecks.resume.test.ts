@@ -65,3 +65,5 @@ it("one missing gift removes the complete bundle, preserving unrelated merchandi
  await apply();
  expect(state.items.map(i=>i.id)).toEqual([4]);
 });
+
+it("a bulk pack shortage retains only the complete sets with both gifts",async()=>{state.items=state.items.slice(0,3).map((x,n)=>({...x,quantity:3,price:n?0:999,total:n?0:2997,giftBundleId:"z26-bulk-test",giftRole:n?"gift":"paid"}));state.items[1].check!.status='["insufficient_qty"]';state.items[1].check!.availableQty=2;await apply();expect(state.items.map(i=>i.quantity)).toEqual([2,2,2]);expect(state.items.map(i=>i.total)).toEqual([1998,0,0]);});

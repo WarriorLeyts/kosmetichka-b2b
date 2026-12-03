@@ -91,7 +91,7 @@ async function editItems(request: Request, { params }: { params: Promise<{ id: s
   const extraQty = new Map<number, number>();
   const newLines: PricedLine[] = [];
   for (const line of priced) {
-    const same = kept.find((k) => !k.giftBundleId && k.productId === line.productId && (k.variantName ?? null) === (line.variantName ?? null));
+    const same = kept.find((k) => !line.giftBundleId && !k.giftBundleId && k.productId === line.productId && (k.variantName ?? null) === (line.variantName ?? null));
     if (same) extraQty.set(same.id, (extraQty.get(same.id) ?? 0) + line.quantity);
     else newLines.push(line);
   }
@@ -126,6 +126,8 @@ async function editItems(request: Request, { params }: { params: Promise<{ id: s
         data: {
           orderId,
           productId: l.productId,
+          giftBundleId: l.giftBundleId,
+          giftRole: l.giftRole,
           productName: l.productName,
           barcode: l.barcode,
           quantity: l.quantity,

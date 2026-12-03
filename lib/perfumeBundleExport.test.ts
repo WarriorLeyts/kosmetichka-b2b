@@ -1,0 +1,9 @@
+import { expect, it } from "vitest";
+import { perfumeBundleExportPrices } from "../scripts/perfume-bundle-export.js";
+import { buildOrderBody } from "../scripts/onec-orders.js";
+const group=(q=1)=>[0,1,2].map(i=>({productId:i+1,guid:`p${i}`,quantity:q,price:i?0:999,total:i?0:999*q,giftBundleId:"z26-export-test",giftRole:i?"gift":"paid",discount:0,bonusDiscount:0}));
+it("only export distributes999 over3bottles, leaving the website presentation intact",()=>{const original=group();const rows=perfumeBundleExportPrices(original);expect(rows.map(i=>i.price)).toEqual([333,333,333]);expect(rows.map(i=>i.total)).toEqual([333,333,333]);expect(original.map(i=>i.price)).toEqual([999,0,0]);expect(perfumeBundleExportPrices(rows)).toEqual(rows);});
+it("OData receives333per bottle and the same999total",()=>{const doc=buildOrderBody({id:1,createdAt:new Date(),items:group()},{template:{},counterpartyRef:"x",contractRef:"y"});expect(doc.Запасы.map(r=>r.Цена)).toEqual([333,333,333]);expect(doc.СуммаДокумента).toBe(999);});
+it("bulk and warehouse parts retain333 without requiring all3lines in one warehouse",()=>{const prepared=perfumeBundleExportPrices(group(4));expect(prepared.map(r=>r.total)).toEqual([1332,1332,1332]);const part=buildOrderBody({id:1,items:[prepared[1]]},{template:{},counterpartyRef:"x",contractRef:"y"});expect(part.Запасы[0].Цена).toBe(333);expect(part.СуммаДокумента).toBe(1332);});
+it("rounds combined promo/bonus discounts without losing a kopeck at a full discount",()=>{const rows=group();rows[0].discount=1;rows[0].bonusDiscount=998;const doc=buildOrderBody({id:1,items:rows},{template:{},counterpartyRef:"x",contractRef:"y"});expect(doc.СуммаДокумента).toBe(0);expect(doc.Запасы.reduce((s,r)=>s+r.СуммаСкидкиНаценки,0)).toBe(999);});
+it("ordinary lines never acquire a pack price",()=>{const rows=[{price:499,total:998,quantity:2}];expect(perfumeBundleExportPrices(rows)).toEqual(rows);});
