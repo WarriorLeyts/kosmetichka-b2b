@@ -1,3 +1,4 @@
+import { assertBundleCheckoutMetadata } from "@/lib/perfumeBundleCheckout";
 import { decemberDrawParticipation } from "@/lib/decemberDraw";
 import { assertCanPurchaseCard, CardAlreadyOrderedError, cardPurchaseErrorDetails } from "@/lib/cardPurchaseState";
 import { assortmentSelectionDetails } from "@/lib/assortmentSelection";
@@ -137,6 +138,7 @@ async function createOrder(request: Request) {
   let participation: ReturnType<typeof decemberDrawParticipation> = null;
 
   try {
+    await assertBundleCheckoutMetadata(customer.id, items);
     const priced = await priceOrder(pricingCustomer(customer, request), items);
     ({ lines, tier, pricing } = priced);
     participation = decemberDrawParticipation(customer.priceType, priced.cardOffer.qualifyingSubtotal, priced.campaign);
