@@ -1,3 +1,4 @@
+import { perfumeBundleExportPrices } from "./perfume-bundle-export.js";
 import { aggregateAssortmentLines } from "./assortment-lines.js";
 import { phonesFromCounterparty } from "./onec-phones.js";
 // Site order → «Заказ покупателя» in 1С over OData (instead of 1С fetching orders by the standard exchange).
@@ -77,7 +78,7 @@ export function buildOrderBody(order, ctx) {
 
   const tplLine = (tpl.Запасы || [])[0] || {};
   const store = body.СтруктурнаяЕдиницаРезерв_Key;
-  body.Запасы = aggregateAssortmentLines(order.items).map((it, i) => {
+  body.Запасы = aggregateAssortmentLines(perfumeBundleExportPrices(order.items)).map((it, i) => {
     const total = Number(it.total) || 0;
     const disc = Math.min(Math.max(0, Number(it.discount) || 0) + Math.max(0, Number(it.bonusDiscount) || 0), Math.max(0, total));
     const sum = round2(total - disc);
@@ -135,12 +136,14 @@ export async function findOrderDoc(number, createdAt, counterpartyRef = null, en
   return same.find((r) => !r.DeletionMark) ?? null;
 }
 
-/** The order as prepareOrder wants it (db — a Prisma client). */
+/** The order as prepareOrder wants it (db — a Prisma client).
+ * @returns {Promise<{id:number,createdAt:Date,comment:string,customer:import("@prisma/client").Customer,items:Array<import("@prisma/client").OrderItem & {guid?:string}>}|null>}
+ */
 export async function loadOrder(db, id) {
   const o = await db.order.findUnique({ where: { id }, include: { customer: true, items: { orderBy: { id: "asc" } } } });
   if (!o) return null;
   const guids = new Map((await db.product.findMany({ where: { id: { in: o.items.map((i) => i.productId) } }, select: { id: true, guid: true } })).map((p) => [p.id, p.guid]));
-  return { id: o.id, createdAt: o.createdAt, comment: cmlComment(o), customer: o.customer, items: o.items.map((i) => ({ ...i, guid: guids.get(i.productId) })) };
+  return { id: o.id, createdAt: o.createdAt, comment: cmlComment(o), customer: o.customer, items: perfumeBundleExportPrices(o.items.map((i) => ({ ...i, guid: guids.get(i.productId) }))) };
 }
 
 const digits = (s) => String(s || "").replace(/\D/g, "");

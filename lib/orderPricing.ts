@@ -1,3 +1,5 @@
+import { autoPerfumeBundles } from "./autoPerfumeBundles";
+import { PERFUME_BUNDLE_PRODUCTS } from "./perfumeBundle";
 import { validatedBundleLines } from "./perfumeBundleValidation";
 import { cardPurchaseState, CardAlreadyOrderedError } from "./cardPurchaseState";
 import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
@@ -82,6 +84,7 @@ export async function priceOrder(
   });
 
   const productById = new Map(products.map((product) => [product.id, product]));
+  items = autoPerfumeBundles(items, campaign, item => { const p = productById.get(Number(item.id)); return !!p && !p.assortmentEnabled && PERFUME_BUNDLE_PRODUCTS.some(offer => offer.guid === p.guid); }, now);
   const bundles = validatedBundleLines(items, productById, campaign, now);
   const cardProducts = products.filter(isCardProduct);
   const cardInputs = items.filter((i) => cardProducts.some((p) => p.id === Number(i.id)));

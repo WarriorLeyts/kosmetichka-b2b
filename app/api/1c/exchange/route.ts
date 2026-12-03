@@ -1,3 +1,4 @@
+import { perfumeBundleExportPrices } from "@/scripts/perfume-bundle-export.js";
 import { NextRequest, NextResponse } from "next/server";
 import { insideDir, syncKeyOk } from "@/lib/syncKey";
 import { runSync } from "@/lib/syncRunner";
@@ -190,7 +191,7 @@ export async function GET(request: NextRequest) {
           hour12: false,
         });
         const name = escapeXml(c.companyName || c.name || "");
-        const itemsXml = order.items
+        const itemsXml = perfumeBundleExportPrices(order.items)
           .map(
             (item) => `    <Товар>
       <Ид>${escapeXml(guidMap.get(item.productId) || String(item.productId))}</Ид>

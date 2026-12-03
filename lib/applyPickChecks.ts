@@ -56,8 +56,12 @@ export async function applyPickChecks(orderId: number, actor: { id: number; name
   if (!order) return { changed: [], emptied: false };
 
   const plan = order.items.map((i) => ({ item: i, qty: i.check ? pickedQuantity(i.quantity, i.check.status, i.check.availableQty) : i.quantity }));
-  const brokenBundles = new Set(plan.filter(p => p.item.giftBundleId && p.qty !== p.item.quantity).map(p => p.item.giftBundleId));
-  for (const row of plan) if (row.item.giftBundleId && brokenBundles.has(row.item.giftBundleId)) row.qty = 0;
+  const groups = new Set(plan.map(p => p.item.giftBundleId).filter(Boolean));
+  for (const group of groups) {
+    const rows = plan.filter(p => p.item.giftBundleId === group);
+    const packs = Math.min(...rows.map(row => row.qty));
+    for (const row of rows) row.qty = packs;
+  }
   if (plan.every((p) => p.qty === p.item.quantity)) return { changed: [], emptied: false };
   // nothing at all is left: leave the order as it is — the manager replaces the products or cancels it
   if (plan.every((p) => p.qty === 0)) return { changed: [], emptied: true };
@@ -71,7 +75,7 @@ export async function applyPickChecks(orderId: number, actor: { id: number; name
     ...updates.map((p) => prisma.orderItem.update({ where: { id: p.item.id }, data: { quantity: p.qty, total: p.qty * p.item.price } })),
     // The remaining quantity has already been collected. The removed/short/spoiled
     // pieces are recorded in order history below, not applied again on the next pass.
-    ...updates.map((p) => prisma.orderItemCheck.update({ where: { orderItemId: p.item.id }, data: { status: "ok", availableQty: null } })),
+    ...updates.filter(p => p.item.check).map((p) => prisma.orderItemCheck.update({ where: { orderItemId: p.item.id }, data: { status: "ok", availableQty: null } })),
   ]);
 
   // «Опт»: the sum fell below 5 000 / 50 000 ₽ → every line at the new price

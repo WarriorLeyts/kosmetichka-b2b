@@ -57,11 +57,13 @@ export async function POST(request: Request) {
   let lines;
   let pricing;
   let campaignName;
+  let minimumItems = items;
   let cardOffer: ReturnType<typeof freeCardOffer> | undefined;
   try {
     await assertBundleCheckoutMetadata(customer.id, items);
     const priced = await priceOrder(pricingCustomer(customer, request), items, { allowPendingCardRegistration: true });
     cardOffer = priced.cardOffer;
+    if (priced.lines.some(l => l.giftBundleId)) minimumItems = priced.lines;
     if (priced.lines.some((l) => isCardProduct({ name: l.productName, guid: l.sku })) && !maxmaPhone(customer.phone ?? "")) throw new Error("Для оформления карты укажите российский телефон в профиле");
     pricing = priced.pricing;
     campaignName = priced.campaign.name;
@@ -99,7 +101,7 @@ export async function POST(request: Request) {
   let calc: LoyaltyResult;
   try {
     calc = await calcLoyalty({ customer, lines, promocode, applyBonuses, withBalance: true });
-    const room = Math.max(0, Math.floor(pricing.total - (calc.promo?.applied ? calc.promo.discount : 0) - minOrderFor(customer, items)));
+    const room = Math.max(0, Math.floor(pricing.total - (calc.promo?.applied ? calc.promo.discount : 0) - minOrderFor(customer, minimumItems)));
     if ((calc.bonuses?.applied ?? 0) > room) {
       calc = await calcLoyalty({ customer, lines, promocode, applyBonuses: room, withBalance: true });
     }
@@ -125,7 +127,7 @@ export async function POST(request: Request) {
     }
   }
   const b = calc.bonuses;
-  const room = Math.max(0, Math.floor(pricing.total - (promo?.discount ?? 0) - minOrderFor(customer, items)));
+  const room = Math.max(0, Math.floor(pricing.total - (promo?.discount ?? 0) - minOrderFor(customer, minimumItems)));
   const bonuses = b
     ? { canSpend, balance: b.balance, maxToApply: Math.min(b.maxToApply, room), applied: b.applied, collected: b.collected }
     : null;

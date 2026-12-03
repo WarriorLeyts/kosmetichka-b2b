@@ -48,3 +48,6 @@ describe("fixed-price gift bundle", () => {
   const lines=[{id:1,giftBundleId:key},{id:2,giftBundleId:key},{id:3,giftBundleId:key},{id:4}];expect(expandBundleRemovals(lines,[2]).sort()).toEqual([1,2,3]);
  });
 });
+
+it("server reprices catalogue quantity3 as a complete pack without client hints",async()=>{const q=await priceOrder({priceType:"retail"},[{id:source[0].id,quantity:3}]);expect(q.lines.map(l=>l.price)).toEqual([999,0,0]);expect(q.pricing.total).toBe(999);});
+it("server supports bulk packs and checks total stock",async()=>{const q=await priceOrder({priceType:"wholesale"},[{id:source[0].id,quantity:6}]);expect(q.lines.map(l=>[l.quantity,l.price])).toEqual([[2,999],[2,0],[2,0]]);expect(q.pricing.total).toBe(1998);});

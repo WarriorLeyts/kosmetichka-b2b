@@ -208,7 +208,7 @@ async function createOrder(request: Request) {
   const promoDiscount = pricing.discount + (promo?.discount ?? 0);
   const finalTotal = Math.round((linesTotal - promoDiscount - bonusesApplied) * 100) / 100;
   const pendingPrices = tier === "franchise" && lines.some(line => line.price <= 0 && !line.giftBundleId);
-  const minimum = minOrderFor(customer, items, pendingPrices);
+  const minimum = minOrderFor(customer, lines.some(l => l.giftBundleId) ? lines : items, pendingPrices);
   if (finalTotal < minimum) return NextResponse.json({ error: `Минимальная сумма заказа — ${minimum.toLocaleString("ru-RU")} ₽. Добавьте товары ещё на ${Math.ceil(minimum - finalTotal).toLocaleString("ru-RU")} ₽.`, code: "minimum_order", minimum, total: finalTotal }, { status: 400 });
   const orderData = {
     ...(participation ? { promotionParticipation: participation } : {}),
