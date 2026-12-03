@@ -1,0 +1,10 @@
+import { beforeEach, expect, it, vi } from "vitest";
+const db=vi.hoisted(()=>({customerCart:{findUnique:vi.fn()}}));
+vi.mock("./prisma",()=>({prisma:db}));
+import { assertBundleCheckoutMetadata } from "./perfumeBundleCheckout";
+beforeEach(()=>{vi.clearAllMocks();db.customerCart.findUnique.mockResolvedValue({items:[{id:115636,giftBundleId:"z26-saved-bundle"}]});});
+it("refuses an old client dropping the gift group rather than charging full prices",async()=>{await expect(assertBundleCheckoutMetadata(42,[{id:115636}])).rejects.toThrow("два подарка");expect(db.customerCart.findUnique).toHaveBeenCalledWith({where:{customerId:42},select:{items:true}});});
+it("current clients keep their normal validated group flow without another DB query",async()=>{await assertBundleCheckoutMetadata(42,[{id:115636,giftBundleId:"z26-saved-bundle"}]);expect(db.customerCart.findUnique).not.toHaveBeenCalled();});
+it("ordinary single fragrances remain purchasable when the saved cart has no bundle",async()=>{db.customerCart.findUnique.mockResolvedValueOnce({items:[{id:115636}]});await assertBundleCheckoutMetadata(42,[{id:115636}]);});
+it("a saved bundle never prevents unrelated merchandise checkout",async()=>{await assertBundleCheckoutMetadata(42,[{id:777}]);expect(db.customerCart.findUnique).not.toHaveBeenCalled();});
+it("only overlapping products matter when checking an old saved group",async()=>{await assertBundleCheckoutMetadata(42,[{id:115633}]);});

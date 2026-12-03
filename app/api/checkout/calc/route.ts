@@ -1,3 +1,4 @@
+import { assertBundleCheckoutMetadata } from "@/lib/perfumeBundleCheckout";
 import { cardPurchaseErrorDetails } from "@/lib/cardPurchaseState";
 import { assortmentSelectionDetails } from "@/lib/assortmentSelection";
 import { isCardProduct } from "@/lib/cardPurchase";
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
   let campaignName;
   let cardOffer: ReturnType<typeof freeCardOffer> | undefined;
   try {
+    await assertBundleCheckoutMetadata(customer.id, items);
     const priced = await priceOrder(pricingCustomer(customer, request), items, { allowPendingCardRegistration: true });
     cardOffer = priced.cardOffer;
     if (priced.lines.some((l) => isCardProduct({ name: l.productName, guid: l.sku })) && !maxmaPhone(customer.phone ?? "")) throw new Error("Для оформления карты укажите российский телефон в профиле");
