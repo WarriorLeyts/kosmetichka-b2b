@@ -71,12 +71,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/web-release"
           gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/web-release"
           cd "$RUNNER_TEMP/web-release"
-          echo 'b595419595d8f1498010410ad2c4dd66279236934b19f097e8ae972e2f62ca25  kosmetichka-team-web.tar.gz' | sha256sum --check -
+          echo '4b62ae3991222936960bd6e9aac095155f6ea109f4e270a3da971928f03cdb48  kosmetichka-team-web.tar.gz' | sha256sum --check -
           mkdir customer
           tar -xzf kosmetichka-team-web.tar.gz -C customer
-          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ConnectTimeout=15 "${USER:-root}@$HOST" 'set -e; command -v rsync; test ! -e ~/kosmetichka-team-web.fragrances-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.fragrances-stage'
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ConnectTimeout=15 "${USER:-root}@$HOST" 'set -e; command -v rsync; test ! -e ~/kosmetichka-team-web.customer-angiopharm-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.customer-angiopharm-stage'
           export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ConnectTimeout=15 -o ServerAliveInterval=30"
-          rsync -azc --delete --timeout=120 customer/ "${USER:-root}@$HOST:kosmetichka-team-web.fragrances-stage/"
+          rsync -azc --delete --timeout=120 customer/ "${USER:-root}@$HOST:kosmetichka-team-web.customer-angiopharm-stage/"
 
       - name: Run deploy on server
         env:
