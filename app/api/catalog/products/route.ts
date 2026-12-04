@@ -184,7 +184,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
     .slice(0, 20);
   const collection = searchParams.get("collection") === "angiopharm";
   if (collection && !payload?.id) return NextResponse.json({ error: "Войдите в аккаунт, которому менеджер открыл Ангиофарм." }, { status: 401 });
-  if (collection && (await hiddenBrandIds()).includes(ANGIOPHARM_ID) && !await angiopharmGranted(Number(payload?.id))) return NextResponse.json({ error: "Доступ к Ангиофарм открывает менеджер в вашем заказе." }, { status: 403 });
+  if (collection && (await hiddenBrandIds()).includes(ANGIOPHARM_ID) && !await angiopharmGranted(Number(payload?.id))) return NextResponse.json({ error: "Доступ к Ангиофарм открывает менеджер." }, { status: 403 });
   const customerId = payload?.id ? Number(payload.id) : null;
   const onlyStock = collection || searchParams.get("onlyStock") === "true";
 
