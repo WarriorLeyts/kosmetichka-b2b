@@ -27,6 +27,8 @@ export function otherLayout(word: string): string | null {
 export function searchWords(q: string): string[] {
   return q
     .toLowerCase()
+    .replace(/ангио[\s-]+фарм/gu, "ангиофарм")
+    .replace(/angio[\s-]+pharm/gu, "angiopharm")
     .replace(/[«»"'(),]/g, " ")
     .split(/\s+/)
     .map((w) => w.trim())
@@ -41,6 +43,11 @@ function wordMatch(w: string): Prisma.ProductWhereInput[] {
     { article: { contains: w, mode: "insensitive" } },
     { barcode: { contains: w } },
   ];
+  // 1C names this brand in Latin; customers also search its Russian name.
+  if (w === "ангиофарм" || w === "angiopharm") {
+    const aliases = ["ангиофарм", "ангио фарм", "ангио-фарм", "angiopharm", "angio pharm", "angio-pharm"];
+    for (const alias of aliases.filter(a => a !== w)) m.push({ name: { contains: alias, mode: "insensitive" } }, { brand: { name: { contains: alias, mode: "insensitive" } } });
+  }
   // any barcode of the product in 1С (ProductBarcode): the exchange carries only one
   if (/^\d{4,}$/.test(w)) m.push({ barcodes: { some: { barcode: { contains: w } } } });
   const alt = w.length >= 2 ? otherLayout(w) : null;
