@@ -40,6 +40,7 @@ export async function GET(
       priceType: true,
       wholesaleAccess: true,
       showRetailPrice: true,
+      angiopharmAccess: true,
       referralSource: true,
       orderedBefore: true,
       roleRequest: true,
