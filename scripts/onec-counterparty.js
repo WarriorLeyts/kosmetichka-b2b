@@ -2,7 +2,7 @@
 // an existing counterparty is moved to the group's folder; a new customer gets a counterparty there,
 // with a contract «С покупателем», the same as the old 1С integration made for site customers.
 import { odataCreate, odataGet, odataPatch } from "./onec-odata.js";
-import { createContract, findCounterparty, isGuid, orderTemplate, phoneCounterpartyRefs, clearCounterpartyPhoneCache } from "./onec-orders.js";
+import { createContract, findCounterparty, isGuid, orderTemplate, phoneCounterpartyRefs, clearCounterpartyPhoneCache, defaultCounterpartyAccounts, ensureCounterpartyAccounts } from "./onec-orders.js";
 
 const CP = "Catalog_Контрагенты";
 const CONTRACT = "Catalog_ДоговорыКонтрагентов";
@@ -99,6 +99,7 @@ async function assignUnlocked(customer, group, env) {
   let created = false;
   let moved = false;
   if (ref) {
+    await ensureCounterpartyAccounts(ref, env);
     const cur = await odataGet(`${CP}(guid'${ref}')`, { $select: "Ref_Key,Parent_Key" }, env);
     if (cur.Parent_Key !== parentRef) {
       await odataPatch(CP, ref, { Parent_Key: parentRef }, env);
@@ -113,12 +114,14 @@ async function assignUnlocked(customer, group, env) {
     const same = (await odataGet(CP, { $select: "Ref_Key,DeletionMark,IsFolder", $filter: `НомерТелефонаДляПоиска eq '${phone}'` }, env)).filter((r) => !r.DeletionMark && !r.IsFolder);
     if (same.length > 1) throw new Error(`В 1С несколько контрагентов с телефоном ${phone} — привяжите клиента к нужному вручную`);
     if (same.length === 1) throw new Error("Контрагент появился в 1С во время проверки. Повторите назначение менеджера.");
-    // a site buyer of the template order: his accounts and the phone kind are what a buyer needs
+    // Keep the template phone kind; resolve a complete set of standard accounts independently.
     const sample = isGuid(tpl.Контрагент_Key) ? await odataGet(`${CP}(guid'${tpl.Контрагент_Key}')`, {}, env) : {};
     const phoneKind = (sample.КонтактнаяИнформация || []).find((r) => r.Тип === "Телефон")?.Вид_Key ?? null;
-    const body = counterpartyBody({ name: customer.name?.trim() || customer.companyName, phone, parentRef, template: sample, phoneKindRef: phoneKind });
+    const accounts = await defaultCounterpartyAccounts(env);
+    const body = counterpartyBody({ name: customer.name?.trim() || customer.companyName, phone, parentRef, template: { ...sample, ...accounts }, phoneKindRef: phoneKind });
     ref = (await odataCreate(CP, body, env)).Ref_Key;
     clearCounterpartyPhoneCache();
+    await ensureCounterpartyAccounts(ref, env);
     created = true;
   }
   let contractCreated = false;

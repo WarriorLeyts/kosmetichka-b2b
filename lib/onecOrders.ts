@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { withOrderLock } from "@/lib/orderLock";
 import { MAXMA_ORDER_WHERE, onOrderStatus } from "@/lib/maxmaOrders";
 import { notifyOrderStatus } from "@/lib/notify";
-import { buildOrderBody, createOrderDoc, findOrderDoc, loadOrder, orderNumber, prepareOrder, stockOrderNumber } from "../scripts/onec-orders.js";
+import { buildOrderBody, createOrderDoc, findOrderDoc, loadOrder, orderNumber, prepareOrder, ensureCounterpartyAccounts, stockOrderNumber } from "../scripts/onec-orders.js";
 import { SHOP_WAREHOUSE, STOCK_WAREHOUSE, orderSplits, splitsWarehouses } from "@/lib/orderWarehouses";
 
 /**
@@ -110,6 +110,7 @@ async function sendOnce(id: number): Promise<Outcome> {
         outcome = "created";
       }
     }
+    if (outcome === "linked") await ensureCounterpartyAccounts(doc.Контрагент_Key);
     await prisma.order.update({
       where: { id },
       data: { oneCRef: doc.Ref_Key, oneCNumber: String(doc.Number || number).trim(), oneCError: null, oneCNextTryAt: null, oneCSendingAt: null },
@@ -174,6 +175,7 @@ async function sendSplitOrder(id: number, order: LoadedOrder): Promise<Outcome> 
   for (const p of parts) {
     // by the number only: both documents have the same customer and date
     let doc = await findOrderDoc(p.number, order.createdAt);
+    if (doc) await ensureCounterpartyAccounts(doc.Контрагент_Key);
     if (!doc) {
       const comment = p.field === "stock" ? `Со склада. ${order.comment || ""}`.trim() : order.comment;
       doc = await createOrderDoc(buildOrderBody({ ...order, comment, items: p.lines }, { ...ctx, number: p.number, warehouse: p.warehouse }));

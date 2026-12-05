@@ -38,6 +38,11 @@ const order = (customer: Record<string, unknown>) => ({
 describe("not in 1С: the common «Покупатель с сайта»", () => {
   beforeEach(() => { buyerExists = true; cardOwner = false; clearCounterpartyPhoneCache(); });
 
+  it("reports account validation failure instead of silently allowing export", async () => {
+    const r = await prepareOrder(order({ loyaltyCard: null }), process.env, { fillAccounts: true });
+    expect(r.problems).toEqual([expect.stringContaining("Счета учёта контрагента 1С не проверены")]);
+  });
+
   it("no card → the order goes to «Покупатель с сайта», name and phone first in the comment", async () => {
     const r = await prepareOrder(order({ loyaltyCard: null }));
     expect(r.problems).toEqual([]);
