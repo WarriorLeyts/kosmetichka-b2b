@@ -61,6 +61,23 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
+      - name: Relay verified assortment photo web build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/assortment-photo-release"
+          gh release download web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-web.tar.gz -D "$RUNNER_TEMP/assortment-photo-release"
+          cd "$RUNNER_TEMP/assortment-photo-release"
+          mkdir customer
+          tar -xzf kosmetichka-web.tar.gz -C customer
+          grep -l -F 'assortment-photo-scroll' customer/_expo/static/js/web/entry-*.js
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ConnectTimeout=15 "${USER:-root}@$HOST" 'set -e; command -v rsync; test ! -e ~/kosmetichka-web.assortment-photos-stage; cp -a ~/kosmetichka-web ~/kosmetichka-web.assortment-photos-stage'
+          export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ConnectTimeout=15 -o ServerAliveInterval=30"
+          rsync -azc --delete --exclude='/assets/order-service-preview-v1/' --timeout=120 customer/ "${USER:-root}@$HOST:kosmetichka-web.assortment-photos-stage/"
+
       - name: Run deploy on server
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
