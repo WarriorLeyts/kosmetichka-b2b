@@ -1,16 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const io = vi.hoisted(() => ({ odataGet: vi.fn(), odataCreate: vi.fn(), odataPatch: vi.fn(), findCounterparty: vi.fn(), phoneCounterpartyRefs: vi.fn(), orderTemplate: vi.fn(), createContract: vi.fn() }));
+const io = vi.hoisted(() => ({ odataGet: vi.fn(), odataCreate: vi.fn(), odataPatch: vi.fn(), findCounterparty: vi.fn(), phoneCounterpartyRefs: vi.fn(), orderTemplate: vi.fn(), createContract: vi.fn(), defaultCounterpartyAccounts: vi.fn(), ensureCounterpartyAccounts: vi.fn() }));
 vi.mock("../scripts/onec-odata.js", () => ({ odataGet: io.odataGet, odataCreate: io.odataCreate, odataPatch: io.odataPatch }));
-vi.mock("../scripts/onec-orders.js", async (original) => ({ ...await original<typeof import("../scripts/onec-orders.js")>(), findCounterparty: io.findCounterparty, phoneCounterpartyRefs: io.phoneCounterpartyRefs, orderTemplate: io.orderTemplate, createContract: io.createContract }));
+vi.mock("../scripts/onec-orders.js", async (original) => ({ ...await original<typeof import("../scripts/onec-orders.js")>(), findCounterparty: io.findCounterparty, phoneCounterpartyRefs: io.phoneCounterpartyRefs, orderTemplate: io.orderTemplate, createContract: io.createContract, defaultCounterpartyAccounts: io.defaultCounterpartyAccounts, ensureCounterpartyAccounts: io.ensureCounterpartyAccounts }));
 import { assignCounterparty, counterpartyBody } from "../scripts/onec-counterparty.js";
 
 const OWNER = "11111111-1111-1111-1111-111111111111";
 const FOLDER = "22222222-2222-2222-2222-222222222222";
 const ORG = "33333333-3333-3333-3333-333333333333";
+const ACCOUNTS = {
+  СчетУчетаРасчетовСПокупателем_Key: OWNER,
+  СчетУчетаАвансовПокупателя_Key: FOLDER,
+  СчетУчетаРасчетовСПоставщиком_Key: ORG,
+  СчетУчетаАвансовПоставщику_Key: "44444444-4444-4444-4444-444444444444",
+};
 const customer = { name: " Мадина ", companyName: "Магазин косметики", phone: "+7 (963) 706-79-85", priceType: "wholesale", oneCId: null };
 beforeEach(() => {
   vi.resetAllMocks();
+  io.defaultCounterpartyAccounts.mockResolvedValue(ACCOUNTS);
+  io.ensureCounterpartyAccounts.mockResolvedValue([]);
   io.findCounterparty.mockResolvedValue(null);
   io.phoneCounterpartyRefs.mockResolvedValue([]);
   io.orderTemplate.mockResolvedValue({ Организация_Key: ORG });
@@ -54,6 +62,29 @@ describe("wholesale counterparty name and manager folder", () => {
     expect(result.moved).toBe(true);
     expect(io.odataCreate).not.toHaveBeenCalled();
     expect(io.odataPatch).toHaveBeenCalledWith("Catalog_Контрагенты", OWNER, { Parent_Key: FOLDER }, process.env);
+  });
+  it("creates all accounts even without a populated template and confirms the result", async () => {
+    await assignCounterparty(customer, "Раяна", process.env);
+    expect(io.odataCreate).toHaveBeenCalledWith("Catalog_Контрагенты", expect.objectContaining(ACCOUNTS), process.env);
+    expect(io.ensureCounterpartyAccounts).toHaveBeenCalledWith(OWNER, process.env);
+  });
+  it("does not create a counterparty if standard accounts cannot be resolved", async () => {
+    io.defaultCounterpartyAccounts.mockRejectedValue(new Error("Счёт не найден"));
+    await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("Счёт не найден");
+    expect(io.odataCreate).not.toHaveBeenCalled();
+    expect(io.createContract).not.toHaveBeenCalled();
+  });
+  it("does not continue assignment if 1С did not save the new accounts", async () => {
+    io.ensureCounterpartyAccounts.mockRejectedValue(new Error("1С не подтвердила"));
+    await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("1С не подтвердила");
+    expect(io.createContract).not.toHaveBeenCalled();
+  });
+  it("checks an existing counterparty before moving its folder", async () => {
+    io.findCounterparty.mockResolvedValue(OWNER);
+    io.ensureCounterpartyAccounts.mockRejectedValue(new Error("Счета недоступны"));
+    await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("Счета недоступны");
+    expect(io.odataPatch).not.toHaveBeenCalled();
+    expect(io.odataCreate).not.toHaveBeenCalled();
   });
   it("does not duplicate the phone for a customer without a name and keeps names on one line", () => {
     expect(counterpartyBody({ phone: "89637067985", parentRef: FOLDER }).Description).toBe("89637067985");

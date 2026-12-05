@@ -129,10 +129,10 @@ export async function orderTemplate(env = process.env) {
  */
 export async function findOrderDoc(number, createdAt, counterpartyRef = null, env = process.env) {
   const year = moscowLocal(createdAt).slice(0, 4);
-  const rows = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark", $filter: `Number eq ${q(number)} and Date ge datetime'${year}-01-01T00:00:00'` }, env);
+  const rows = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark,Контрагент_Key", $filter: `Number eq ${q(number)} and Date ge datetime'${year}-01-01T00:00:00'` }, env);
   const byNumber = rows.find((r) => !r.DeletionMark && String(r.Number).trim() === number);
   if (byNumber || !isGuid(counterpartyRef)) return byNumber ?? null;
-  const same = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark", $filter: `Контрагент_Key eq guid'${counterpartyRef}' and Date eq datetime'${moscowLocal(createdAt)}'` }, env);
+  const same = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark,Контрагент_Key", $filter: `Контрагент_Key eq guid'${counterpartyRef}' and Date eq datetime'${moscowLocal(createdAt)}'` }, env);
   return same.find((r) => !r.DeletionMark) ?? null;
 }
 
@@ -213,43 +213,54 @@ export async function findCounterparty(oneCId, phone, env = process.env, loyalty
   return findPhoneCounterparty(phone, env);
 }
 
-/**
- * Settlement accounts of a counterparty (owner, 2026-11-10). Counterparties made in 1С lately often have them
- * empty, and the «Расходная накладная» based on the order then fails: «Не заполнен счет дебета». Not fixed in
- * bulk — when an order of such a customer goes to 1С, the empty ones get 62.01 / 62.02 / 60.01 / 60.02 (what
- * every counterparty with posted sales has). Filled accounts are never touched.
- */
+/** Standard management-ledger settlement accounts; filled values are preserved. */
 export const COUNTERPARTY_ACCOUNTS = {
   СчетУчетаРасчетовСПокупателем_Key: "62.01",
   СчетУчетаАвансовПокупателя_Key: "62.02",
   СчетУчетаРасчетовСПоставщиком_Key: "60.01",
   СчетУчетаАвансовПоставщику_Key: "60.02",
 };
-const ZERO_REF = "00000000-0000-0000-0000-000000000000";
-let accountsCache = null;
+const ACCOUNT_FIELDS = Object.keys(COUNTERPARTY_ACCOUNTS);
+const ACCOUNT_LABELS = {
+  СчетУчетаРасчетовСПокупателем_Key: "расчёты с покупателем",
+  СчетУчетаАвансовПокупателя_Key: "авансы покупателя",
+  СчетУчетаРасчетовСПоставщиком_Key: "расчёты с поставщиком",
+  СчетУчетаАвансовПоставщику_Key: "авансы поставщику",
+};
 
-async function accountRefs(env) {
-  if (accountsCache && Date.now() - accountsCache.at < 24 * 3600_000) return accountsCache.map;
+/** Resolve all defaults before writing anything. Do not retain stale/deleted ledger refs in a cache. */
+export async function defaultCounterpartyAccounts(env = process.env) {
   const rows = await odataGet("ChartOfAccounts_Управленческий", { $select: "Ref_Key,Code,DeletionMark" }, env);
-  const map = new Map(rows.filter((r) => !r.DeletionMark).map((r) => [String(r.Code).trim(), r.Ref_Key]));
-  accountsCache = { at: Date.now(), map };
-  return map;
+  const result = {};
+  for (const [field, code] of Object.entries(COUNTERPARTY_ACCOUNTS)) {
+    const matches = rows.filter(r => !r.DeletionMark && String(r.Code).trim() === code && isGuid(r.Ref_Key));
+    if (matches.length !== 1) throw new Error(`В плане счетов 1С не найден единственный действующий счёт ${code} (${ACCOUNT_LABELS[field]}).`);
+    result[field] = matches[0].Ref_Key;
+  }
+  return result;
 }
 
-/** Fills the counterparty's empty settlement accounts → the field names it filled ([] — nothing to do). */
+async function readCounterpartyAccounts(ref, env) {
+  if (!isGuid(ref)) throw new Error("Некорректный код контрагента 1С для проверки счетов учёта.");
+  const row = (await odataGet("Catalog_Контрагенты", { $select: "Ref_Key,DeletionMark,IsFolder," + ACCOUNT_FIELDS.join(","), $filter: `Ref_Key eq guid'${ref}'` }, env))[0];
+  if (!row || row.DeletionMark || row.IsFolder) throw new Error("Не найден действующий контрагент 1С для проверки счетов учёта.");
+  return row;
+}
+
+/** Fill only empty fields and require read-back confirmation before a document may be sent. */
 export async function ensureCounterpartyAccounts(ref, env = process.env) {
-  if (!isGuid(ref)) return [];
-  const fields = Object.keys(COUNTERPARTY_ACCOUNTS);
-  const cur = (await odataGet("Catalog_Контрагенты", { $select: fields.join(","), $filter: `Ref_Key eq guid'${ref}'` }, env))[0];
-  if (!cur) return [];
-  const empty = fields.filter((f) => !cur[f] || cur[f] === ZERO_REF);
+  const cur = await readCounterpartyAccounts(ref, env);
+  const invalid = ACCOUNT_FIELDS.filter(f => cur[f] && cur[f] !== EMPTY && !isGuid(cur[f]));
+  if (invalid.length) throw new Error(`Некорректные счета учёта контрагента 1С: ${invalid.map(f => ACCOUNT_LABELS[f]).join(", ")}.`);
+  const empty = ACCOUNT_FIELDS.filter(f => !isGuid(cur[f]));
   if (!empty.length) return [];
-  const refs = await accountRefs(env);
-  const patch = {};
-  for (const f of empty) if (refs.get(COUNTERPARTY_ACCOUNTS[f])) patch[f] = refs.get(COUNTERPARTY_ACCOUNTS[f]);
-  if (!Object.keys(patch).length) return [];
+  const defaults = await defaultCounterpartyAccounts(env);
+  const patch = Object.fromEntries(empty.map(f => [f, defaults[f]]));
   await odataPatch("Catalog_Контрагенты", ref, patch, env);
-  return Object.keys(patch);
+  const saved = await readCounterpartyAccounts(ref, env);
+  const missing = ACCOUNT_FIELDS.filter(f => !isGuid(saved[f]) || (patch[f] && saved[f].toLowerCase() !== patch[f].toLowerCase()));
+  if (missing.length) throw new Error(`1С не подтвердила заполнение счетов учёта: ${missing.map(f => ACCOUNT_LABELS[f]).join(", ")}.`);
+  return empty;
 }
 
 /**
@@ -345,7 +356,7 @@ export async function prepareOrder(order, env = process.env, { createMissingCont
   // empty settlement accounts → the «Расходная накладная» would not post; fill them now (only when really sending)
   if (counterpartyRef && fillAccounts) {
     const filled = await ensureCounterpartyAccounts(counterpartyRef, env).catch((e) => {
-      console.warn("[1c-orders] счета учёта контрагента:", e instanceof Error ? e.message : e);
+      problems.push(`Счета учёта контрагента 1С не проверены: ${e instanceof Error ? e.message : e}`);
       return [];
     });
     if (filled.length) console.log(`[1c-orders] заказ ${order.id}: контрагенту проставлены счета учёта (${filled.length})`);
@@ -363,5 +374,6 @@ export async function prepareOrder(order, env = process.env, { createMissingCont
 
 /** Creates the document (unposted). */
 export async function createOrderDoc(body, env = process.env) {
+  await ensureCounterpartyAccounts(body.Контрагент_Key, env);
   return odataCreate(ENTITY, body, env);
 }
