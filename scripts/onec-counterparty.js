@@ -2,6 +2,7 @@
 // an existing counterparty is moved to the group's folder; a new customer gets a counterparty there,
 // with a contract «С покупателем», the same as the old 1С integration made for site customers.
 import { odataCreate, odataGet, odataPatch } from "./onec-odata.js";
+import { canonicalGroupName } from "./onec-groups.js";
 import { createContract, findCounterparty, isGuid, orderTemplate, phoneCounterpartyRefs, clearCounterpartyPhoneCache, defaultCounterpartyAccounts, ensureCounterpartyAccounts } from "./onec-orders.js";
 
 const CP = "Catalog_Контрагенты";
@@ -90,7 +91,7 @@ export async function assignCounterparty(customer, group, env = process.env) {
 async function assignUnlocked(customer, group, env) {
   if (customer.oneCId && !isGuid(customer.oneCId)) throw new Error("Код контрагента 1С должен быть корректным GUID");
   const folders = await groupFolders(env);
-  const parentRef = folders.get(String(group).trim());
+  const parentRef = folders.get(canonicalGroupName(group));
   if (!parentRef) throw new Error(`В 1С нет папки «${group}»`);
   const tpl = await orderTemplate(env);
   const phone = phone8(customer.phone);

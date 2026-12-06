@@ -1,6 +1,6 @@
 import { saveCustomerManager } from "./saveCustomerManager";
 import { prisma } from "@/lib/prisma";
-import { IMPORT_GROUPS } from "../scripts/onec-groups.js";
+import { IMPORT_GROUPS, canonicalGroupName } from "../scripts/onec-groups.js";
 import { assignCounterparty } from "../scripts/onec-counterparty.js";
 import { kickOrderTo1C } from "@/lib/onecOrders";
 
@@ -19,7 +19,7 @@ export function odataReady(env: NodeJS.ProcessEnv = process.env): boolean {
 export type AssignResult = { ok: true; group: string; created: boolean; moved: boolean; contractCreated: boolean } | { ok: false; error: string };
 
 export async function assignCustomerGroup(customerId: number, group: string): Promise<AssignResult> {
-  const g = String(group || "").trim();
+  const g = canonicalGroupName(group);
   if (!CUSTOMER_GROUPS.includes(g)) return { ok: false, error: "Такой папки нет в списке" };
   if (!odataReady()) return { ok: false, error: "Нет связи с 1С (OData не настроен)" };
   const customer = await prisma.customer.findUnique({ where: { id: customerId } });

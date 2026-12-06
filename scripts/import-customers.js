@@ -4,7 +4,8 @@ import { XMLParser } from "fast-xml-parser";
 import fs from "fs";
 import nodePath from "path";
 import { fetchCustomers, odataConfigured } from "./onec-odata.js";
-import { IMPORT_GROUPS } from "./onec-groups.js";
+import { IMPORT_GROUPS, canonicalGroupName } from "./onec-groups.js";
+import { renameStoredManagerGroups } from "./onec-manager-renames.js";
 import { counterpartyPhones, counterpartyPhoneIndex } from "./onec-phones.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
@@ -46,6 +47,8 @@ function normalizePriceType(value) {
 // the 8 groups — scripts/onec-groups.js (also offered in an order: «Менеджер 1С»)
 
 async function main() {
+  // Do this before the allowlist cleanup: a rename must not unlink the manager's customers.
+  for (const change of await renameStoredManagerGroups(prisma)) console.log("Папка менеджера переименована:", JSON.stringify(change));
   // Source: 1С over OData when it's configured (ODATA_* in .env) — the 1С extension «Выгрузка контрагентов
   // сайт» and customers.xml are not needed then. Without OData — customers.xml as before.
   let customers;
@@ -74,7 +77,7 @@ async function main() {
     const phone = phones[0] || null;
 
     const manager =
-      getValue(item, ["Родитель", "Менеджер", "Manager", "manager"]) || null;
+      canonicalGroupName(getValue(item, ["Родитель", "Менеджер", "Manager", "manager"])) || null;
 
     const rawPriceType = getValue(item, [
       "PriceType",
