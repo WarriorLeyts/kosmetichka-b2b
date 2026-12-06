@@ -31,6 +31,14 @@ beforeEach(() => {
   io.odataCreate.mockResolvedValue({ Ref_Key: OWNER });
 });
 describe("wholesale counterparty name and manager folder", () => {
+  it("an old screen uses the renamed folder and keeps an already linked counterparty", async () => {
+    io.findCounterparty.mockResolvedValue(OWNER);
+    io.odataGet.mockResolvedValueOnce([{ Ref_Key: FOLDER, Description: "Бажаева Тамила", DeletionMark: false }]).mockResolvedValueOnce({ Parent_Key: FOLDER });
+    const result = await assignCounterparty({ ...customer, oneCId: OWNER }, "Даудова Радима", process.env);
+    expect(result).toMatchObject({ ref: OWNER, created: false, moved: false });
+    expect(io.odataPatch).not.toHaveBeenCalled();
+    expect(io.odataCreate).not.toHaveBeenCalled();
+  });
   it("serializes duplicate assignment requests for the same phone", async () => {
     let created = false;
     io.findCounterparty.mockImplementation(async () => created ? OWNER : null);

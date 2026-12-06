@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { IMPORT_GROUPS } from "../scripts/onec-groups.js";
 
 /**
  * What a staff member may see. A manager («manager») works only with the customers of his 1С group
@@ -70,7 +71,7 @@ export async function staffSeesCustomer(s: { id: unknown; role: unknown } | null
  * The 1С groups an admin can give to a manager account — fixed by the owner (2026-11-08). Other groups
  * a 1С export may bring (old folders, another export) are never offered. A new manager → add here.
  */
-export const MANAGER_GROUPS = ["Ахтаева Инсана", "Бимарзаева Раяна", "Даудова Радима", "Лорсанова Милана", "Петька Сагаипова", "Сулейманова Сайде"];
+export const MANAGER_GROUPS = IMPORT_GROUPS.filter((group) => !ADMIN_ONLY_GROUPS.includes(group));
 
 /** what the group choice of a manager account offers: the managers' 1С groups, then «Розничные клиенты» */
 export async function assignableGroups(): Promise<string[]> {

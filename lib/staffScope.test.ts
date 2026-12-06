@@ -51,7 +51,8 @@ describe("staffScope", () => {
   });
   it("assignable groups: only the managers' groups fixed by the owner, then «Розничные клиенты»", async () => {
     const g = await assignableGroups();
-    expect(g).toContain("Даудова Радима");
+    expect(g).toContain("Бажаева Тамила");
+    expect(g).not.toContain("Даудова Радима");
     expect(g).not.toContain("Макка");
     expect(g).not.toContain("Раяна");
     expect(g.at(-1)).toBe("Розничные клиенты");
