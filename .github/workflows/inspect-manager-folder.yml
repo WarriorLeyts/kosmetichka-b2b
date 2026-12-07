@@ -1,0 +1,42 @@
+name: Inspect manager folder identity
+on:
+  push:
+    branches: [ops/inspect-saida-folder-identity]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$HOST" ]; then
+            echo "::error::Не заданы секреты DEPLOY_SSH_KEY / DEPLOY_HOST"; exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Read legacy folder identity
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'MANAGER_FOLDER_JS'
+          import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import path from 'node:path';import fs from 'node:fs';
+          const cwd=process.cwd(),req=createRequire(path.join(cwd,'package.json'));
+          const {XMLParser}=req('fast-xml-parser');const {odataGet}=await import(pathToFileURL(path.join(cwd,'scripts/onec-odata.js')).href);const{groupFolders}=await import(pathToFileURL(path.join(cwd,'scripts/onec-counterparty.js')).href);
+          const dir=process.env.DATA_DIR?path.join(process.env.DATA_DIR,'1c'):path.join(cwd,'data','1c');const file=path.join(dir,'customers.xml');
+          if(!fs.existsSync(file)){console.log('SAIDA_LEGACY',JSON.stringify({fileExists:false}));process.exit(0)}
+          const data=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',trimValues:true}).parse(fs.readFileSync(file,'utf8'));let list=data?.Контрагенты?.Контрагент||data?.Customers?.Customer||[];if(!Array.isArray(list))list=[list];
+          const candidates=list.filter(x=>['Родитель','Менеджер','Manager','manager'].some(k=>String(x[k]||'').trim()==='Сулейманова Сайде'));const folders=await groupFolders(),parents=[];
+          for(const x of candidates.slice(0,5)){const ref=x.Ид||x.Id||x.ID||x.oneCId;if(!/^[a-f0-9-]{36}$/i.test(ref||''))continue;const r=await odataGet(`Catalog_Контрагенты(guid'${ref}')`,{$select:'Parent_Key,DeletionMark'});parents.push({parent:r.Parent_Key,name:[...folders].find(([_,id])=>id===r.Parent_Key)?.[0]??null,deleted:r.DeletionMark});}
+          console.log('SAIDA_LEGACY',JSON.stringify({fileExists:true,modifiedAt:fs.statSync(file).mtime.toISOString(),oldGroupCounterparties:candidates.length,parents}));
+          MANAGER_FOLDER_JS
