@@ -2,10 +2,11 @@
 //   node scripts/order-to-1c.js 209
 // Prints the problems (if any) and, when 1С already has СА-000209, the difference from it.
 import { PrismaClient } from "@prisma/client";
+import { databasePoolUrl } from "./database-pool.js";
 import { odataGet } from "./onec-odata.js";
 import { findOrderDoc, loadOrder, orderNumber, prepareOrder } from "./onec-orders.js";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ datasourceUrl: databasePoolUrl(process.env.DATABASE_URL, "import") });
 
 async function main() {
   const id = Number(process.argv[2]);

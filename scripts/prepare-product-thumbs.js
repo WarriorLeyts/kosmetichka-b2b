@@ -7,13 +7,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import { PrismaClient } from '@prisma/client';
-const prisma = new PrismaClient();
+import { databasePoolUrl } from './database-pool.js';
+const prisma = new PrismaClient({ datasourceUrl: databasePoolUrl(process.env.DATABASE_URL, 'import') });
 const base = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'), '1c');
 const widths = [160, 480, 800];
 sharp.cache(false);
 sharp.concurrency(1);
 async function main() {
   const images = await prisma.productImage.findMany({ select: { path: true }, orderBy: { id: 'desc' } });
+  // The rest is CPU/filesystem work: do not reserve a database slot for the image batch.
+  await prisma.$disconnect();
   const paths = [...new Set(images.map(x => x.path))];
   const report = { photos: paths.length, originalsBytes: 0, displayBytes480: 0, displayBytes800: 0, built: 0, cached: 0, missing: 0, skipped: 0, failed: 0 };
   for (const [i, rel] of paths.entries()) {
