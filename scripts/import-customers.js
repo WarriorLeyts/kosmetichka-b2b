@@ -4,8 +4,8 @@ import { XMLParser } from "fast-xml-parser";
 import fs from "fs";
 import nodePath from "path";
 import { fetchCustomers, odataConfigured } from "./onec-odata.js";
-import { IMPORT_GROUPS, canonicalGroupName } from "./onec-groups.js";
-import { renameStoredManagerGroups } from "./onec-manager-renames.js";
+import { canonicalGroupName } from "./onec-groups.js";
+import { syncManagerGroups, renameStoredManagerGroups } from "./onec-manager-renames.js";
 import { counterpartyPhones, counterpartyPhoneIndex } from "./onec-phones.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
@@ -48,12 +48,14 @@ function normalizePriceType(value) {
 
 async function main() {
   // Do this before the allowlist cleanup: a rename must not unlink the manager's customers.
-  for (const change of await renameStoredManagerGroups(prisma)) console.log("Папка менеджера переименована:", JSON.stringify(change));
+  const registry = await syncManagerGroups(prisma, process.env, true);
+  if (!odataConfigured()) await renameStoredManagerGroups(prisma);
+  const groups = registry.folders.map(f => f.name);
   // Source: 1С over OData when it's configured (ODATA_* in .env) — the 1С extension «Выгрузка контрагентов
   // сайт» and customers.xml are not needed then. Without OData — customers.xml as before.
   let customers;
   if (odataConfigured()) {
-    customers = await fetchCustomers(IMPORT_GROUPS);
+    customers = await fetchCustomers(groups, process.env, registry.folders.map(f => f.ref).filter(Boolean));
     console.log("Контрагентов из 1С (OData):", customers.length);
   } else {
     const xml = fs.readFileSync(nodePath.join(DATA_1C, "customers.xml"), "utf8");
@@ -77,7 +79,7 @@ async function main() {
     const phone = phones[0] || null;
 
     const manager =
-      canonicalGroupName(getValue(item, ["Родитель", "Менеджер", "Manager", "manager"])) || null;
+      canonicalGroupName(getValue(item, ["Родитель", "Менеджер", "Manager", "manager"]), registry) || null;
 
     const rawPriceType = getValue(item, [
       "PriceType",
@@ -93,7 +95,7 @@ async function main() {
       continue;
     }
     // не из наших групп (другая выгрузка, старые папки) — на сайт не берём
-    if (!IMPORT_GROUPS.includes(String(manager || "").trim())) {
+    if (!groups.includes(String(manager || "").trim())) {
       otherGroups++;
       continue;
     }
@@ -137,7 +139,7 @@ async function main() {
 
   // контрагенты не из наших групп, оставшиеся от прежних выгрузок, — убираем сразу
   {
-    const foreign = (await prisma.oneCCustomer.findMany({ where: { OR: [{ manager: null }, { manager: { notIn: IMPORT_GROUPS } }] }, select: { oneCId: true } })).map((x) => x.oneCId);
+    const foreign = (await prisma.oneCCustomer.findMany({ where: { OR: [{ manager: null }, { manager: { notIn: groups } }] }, select: { oneCId: true } })).map((x) => x.oneCId);
     if (foreign.length > 0) {
       const unlinked = await prisma.customer.updateMany({ where: { oneCId: { in: foreign } }, data: { oneCId: null, manager: null } });
       const removed = await prisma.oneCCustomer.deleteMany({ where: { oneCId: { in: foreign } } });

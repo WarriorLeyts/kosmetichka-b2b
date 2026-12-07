@@ -75,7 +75,8 @@ async function hasBuyerContract(ref, orgRef, env) {
  * Puts the customer's counterparty into the group folder. customer: { oneCId, phone, name, companyName, priceType }.
  * → { ref, created, moved, contractCreated }
  */
-export async function assignCounterparty(customer, group, env = process.env) {
+/** @param {any} customer @param {string} group @param {any} env @param {string|null} folderRef */
+export async function assignCounterparty(customer, group, env = process.env, folderRef = null) {
   const locks = (globalThis.__onecCustomerAssignmentLocks ??= new Map());
   const key = `${env.ODATA_BASE_URL || ""}:${env.ODATA_USER || ""}:${phone8(customer.phone) || customer.oneCId || "no-phone"}`;
   const previous = locks.get(key) || Promise.resolve();
@@ -84,14 +85,22 @@ export async function assignCounterparty(customer, group, env = process.env) {
   const tail = previous.then(() => current);
   locks.set(key, tail);
   await previous;
-  try { return await assignUnlocked(customer, group, env); }
+  try { return await assignUnlocked(customer, group, env, folderRef); }
   finally { release(); if (locks.get(key) === tail) locks.delete(key); }
 }
 
-async function assignUnlocked(customer, group, env) {
+async function assignUnlocked(customer, group, env, folderRef) {
   if (customer.oneCId && !isGuid(customer.oneCId)) throw new Error("Код контрагента 1С должен быть корректным GUID");
-  const folders = await groupFolders(env);
-  const parentRef = folders.get(canonicalGroupName(group));
+  let parentRef;
+  if (folderRef) {
+    if (!isGuid(folderRef)) throw new Error("Некорректный ID папки менеджера 1С");
+    const folder = await odataGet(`${CP}(guid'${folderRef}')`, { $select: "Ref_Key,IsFolder,DeletionMark" }, env);
+    if (!folder.IsFolder || folder.DeletionMark || String(folder.Ref_Key).toLowerCase() !== folderRef.toLowerCase()) throw new Error("Папка менеджера 1С удалена или недоступна");
+    parentRef = folderRef;
+  } else {
+    const folders = await groupFolders(env);
+    parentRef = folders.get(canonicalGroupName(group));
+  }
   if (!parentRef) throw new Error(`В 1С нет папки «${group}»`);
   const tpl = await orderTemplate(env);
   const phone = phone8(customer.phone);

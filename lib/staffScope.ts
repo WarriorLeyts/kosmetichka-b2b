@@ -1,3 +1,4 @@
+import { managerGroupNames, adminOnlyGroupNames } from "./onecManagerGroups";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { IMPORT_GROUPS } from "../scripts/onec-groups.js";
@@ -29,7 +30,7 @@ export async function staffScope(s: { id: unknown; role: unknown } | null | unde
   const id = Number(s.id);
   const u = Number.isInteger(id) && id > 0 ? await prisma.user.findUnique({ where: { id }, select: { oneCGroup: true } }) : null;
   const group = u?.oneCGroup?.trim() || null;
-  return { all: false, group: group && !ADMIN_ONLY_GROUPS.includes(group) ? group : null };
+  return { all: false, group: group && !(await adminOnlyGroupNames()).includes(group) ? group : null };
 }
 
 /** `where` on Customer for the scope */
@@ -68,12 +69,13 @@ export async function staffSeesCustomer(s: { id: unknown; role: unknown } | null
 }
 
 /**
- * The 1С groups an admin can give to a manager account — fixed by the owner (2026-11-08). Other groups
+ * The 1С folder identities an admin can give to a manager account are fixed by the owner. Other groups
  * a 1С export may bring (old folders, another export) are never offered. A new manager → add here.
  */
+/** Bootstrap labels; assignableGroups reads current labels by stable folder identity. */
 export const MANAGER_GROUPS = IMPORT_GROUPS.filter((group) => !ADMIN_ONLY_GROUPS.includes(group));
 
 /** what the group choice of a manager account offers: the managers' 1С groups, then «Розничные клиенты» */
 export async function assignableGroups(): Promise<string[]> {
-  return [...MANAGER_GROUPS, RETAIL_GROUP];
+  return [...await managerGroupNames(true), RETAIL_GROUP];
 }

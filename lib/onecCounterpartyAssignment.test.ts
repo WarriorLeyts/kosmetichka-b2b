@@ -99,3 +99,17 @@ describe("wholesale counterparty name and manager folder", () => {
     expect(counterpartyBody({ name: " Мадина\n  Иванова ", phone: "89637067985", parentRef: FOLDER }).Description).toBe("Мадина Иванова 89637067985");
   });
 });
+
+it("uses the registered folder ID after any rename even if another folder reuses the old title", async () => {
+ io.findCounterparty.mockResolvedValue(OWNER);
+ io.odataGet.mockResolvedValueOnce({Ref_Key:FOLDER,IsFolder:true,DeletionMark:false}).mockResolvedValueOnce({Ref_Key:OWNER,Parent_Key:FOLDER});
+ const result=await assignCounterparty({...customer,oneCId:OWNER},"Старое название",process.env,FOLDER);
+ expect(result).toMatchObject({ref:OWNER,created:false,moved:false});
+ expect(io.odataGet).toHaveBeenNthCalledWith(1,`Catalog_Контрагенты(guid'${FOLDER}')`,expect.anything(),process.env);
+ expect(io.odataCreate).not.toHaveBeenCalled();expect(io.odataPatch).not.toHaveBeenCalled();
+});
+it("refuses a deleted registered manager folder instead of moving a counterparty elsewhere", async () => {
+ io.odataGet.mockResolvedValueOnce({Ref_Key:FOLDER,IsFolder:true,DeletionMark:true});
+ await expect(assignCounterparty({...customer,oneCId:OWNER},"Старое название",process.env,FOLDER)).rejects.toThrow("удалена или недоступна");
+ expect(io.odataPatch).not.toHaveBeenCalled();expect(io.odataCreate).not.toHaveBeenCalled();
+});

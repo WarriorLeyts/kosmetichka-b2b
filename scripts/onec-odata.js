@@ -112,10 +112,11 @@ export function contractPriceType(contracts, kinds) {
  * Counterparties of the given 1С groups (folders by name) in the shape of the old customers.xml:
  * { Id, Наименование, Телефон, Родитель, PriceType }.
  */
-export async function fetchCustomers(groups, env = process.env) {
+export async function fetchCustomers(groups, env = process.env, folderRefs = null) {
   const wanted = new Set(groups.map((g) => g.trim()));
+  const refs = folderRefs ? new Set(folderRefs.map(ref => ref.toLowerCase())) : null;
   const folders = (await odataAll("Catalog_Контрагенты", { $select: "Ref_Key,Description,DeletionMark", $filter: "IsFolder eq true" }, 5000, env))
-    .filter((f) => !f.DeletionMark && wanted.has(String(f.Description || "").trim()));
+    .filter((f) => !f.DeletionMark && (refs ? refs.has(String(f.Ref_Key).toLowerCase()) : wanted.has(String(f.Description || "").trim())));
   if (!folders.length) throw new Error("1С OData: не найдено ни одной группы контрагентов из списка");
   const groupName = new Map(folders.map((f) => [f.Ref_Key, String(f.Description).trim()]));
 

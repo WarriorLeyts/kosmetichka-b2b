@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 const auth = vi.hoisted(() => ({ admin: true }));
 vi.mock("@/lib/auth", () => ({ requireAdmin: async () => ({ id: 1 }), requireAdminRole: async () => auth.admin ? ({ id: 1 }) : null }));
+vi.mock("@/lib/onecManagerGroups", () => ({ resolveCustomerGroup: async (name: string) => name === "Бимарзаева Раяна" ? ({name,ref:"48ed83b3-1ce0-11ef-9395-0008caad2348"}) : null }));
 vi.mock("@/lib/onecCustomers", () => ({ CUSTOMER_GROUPS: ["Бимарзаева Раяна"], odataReady: () => true }));
 const io = vi.hoisted(() => ({ assignCounterparty: vi.fn(), kickOrderTo1C: vi.fn() }));
 vi.mock("@/scripts/onec-counterparty.js", () => ({ assignCounterparty: io.assignCounterparty }));

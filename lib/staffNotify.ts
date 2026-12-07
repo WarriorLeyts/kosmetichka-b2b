@@ -1,6 +1,7 @@
+import { adminOnlyGroupNames } from "./onecManagerGroups";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ADMIN_ONLY_GROUPS, RETAIL_GROUP, RETAIL_TYPES } from "@/lib/staffScope";
+import { RETAIL_GROUP, RETAIL_TYPES } from "@/lib/staffScope";
 import { getVapidConfig, sendToSubscriptions, type WebPushPayload } from "@/lib/webPush";
 import { sendPush } from "@/lib/notify";
 
@@ -107,7 +108,7 @@ export async function recipientsWhere(ev: StaffEvent): Promise<Prisma.UserWhereI
   // retail customers (розница, скидочная карта) — the retail manager's
   if (c?.priceType && RETAIL_TYPES.includes(c.priceType)) return { OR: [{ role: "admin" }, { role: "manager", oneCGroup: RETAIL_GROUP }] };
   const group = c?.manager?.trim() || null;
-  return group && !ADMIN_ONLY_GROUPS.includes(group) ? { OR: [{ role: "admin" }, { role: "manager", oneCGroup: group }] } : { role: "admin" };
+  return group && !(await adminOnlyGroupNames()).includes(group) ? { OR: [{ role: "admin" }, { role: "manager", oneCGroup: group }] } : { role: "admin" };
 }
 
 /** Pushes an event to the browsers and Team phones of its recipients (except `exceptUserId`). Returns delivered count. */

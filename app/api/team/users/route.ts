@@ -10,6 +10,7 @@ export async function GET() {
   if (!auth.ok) return auth.response;
 
   // Password intentionally excluded
+  const groups = await assignableGroups();
   const users = await prisma.user.findMany({
     select: { id: true, name: true, login: true, role: true, oneCGroup: true, createdAt: true },
     orderBy: { createdAt: "desc" },
@@ -29,6 +30,6 @@ export async function GET() {
     totalCount: users.length,
     roleLabels: ROLE_LABELS,
     // 1С groups a manager account can get (its customers and their orders)
-    groups: await assignableGroups(),
+    groups,
   });
 }

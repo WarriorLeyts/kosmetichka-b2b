@@ -3,7 +3,8 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import { createToken, requireAdminRole } from "@/lib/auth";
-import { assignableGroups } from "@/lib/staffScope";
+import { resolveCustomerGroup } from "@/lib/onecManagerGroups";
+import { RETAIL_GROUP, assignableGroups } from "@/lib/staffScope";
 
 type Props = {
   params: Promise<{
@@ -57,7 +58,8 @@ export async function PATCH(request: Request, { params }: Props) {
   if (!existing) return notFound();
   // a manager's 1С group (only a current one, not «Раяна» / «Отдел Продаж»); "" / null — none
   const groupGiven = body?.oneCGroup !== undefined;
-  const oneCGroup = typeof body?.oneCGroup === "string" && body.oneCGroup.trim() ? body.oneCGroup.trim() : null;
+  let oneCGroup = typeof body?.oneCGroup === "string" && body.oneCGroup.trim() ? body.oneCGroup.trim() : null;
+  if (oneCGroup && oneCGroup !== RETAIL_GROUP) oneCGroup = (await resolveCustomerGroup(oneCGroup))?.name ?? oneCGroup;
   if (oneCGroup && !(await assignableGroups()).includes(oneCGroup)) {
     return NextResponse.json({ error: "Такой группы нет в 1С" }, { status: 400 });
   }
