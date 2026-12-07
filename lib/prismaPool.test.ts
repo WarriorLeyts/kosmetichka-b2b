@@ -22,20 +22,23 @@ it("shares exactly one client/pool across separately loaded production route bun
   expect(mock.extend).toHaveBeenCalledTimes(1); // keep the realtime write extension
   expect(mock.owner).toHaveBeenCalledTimes(1);
   const url = new URL(mock.construct.mock.calls[0][0].datasourceUrl);
-  expect(url.searchParams.get("connection_limit")).toBe("10");
+  expect(url.searchParams.get("connection_limit")).toBe("8");
+  expect(url.searchParams.get("application_name")).toBe("kosmetichka-web");
 });
 it("bounds the background importer separately and leaves TLS/credentials/options intact", () => {
   const raw = "postgresql://u:p%40ss@db.example:5432/app?sslmode=verify-full&schema=public";
   const url = new URL(databasePoolUrl(raw, "import")!);
-  expect(url.searchParams.get("connection_limit")).toBe("2");
+  expect(url.searchParams.get("connection_limit")).toBe("1");
+  expect(url.searchParams.get("application_name")).toBe("kosmetichka-import");
   expect(url.searchParams.get("pool_timeout")).toBe("10");
   expect(url.searchParams.get("sslmode")).toBe("verify-full");
   expect(url.searchParams.get("schema")).toBe("public");
   expect(url.password).toBe("p%40ss");
 });
 it("honors explicit deployment limits and allows Prisma's normal missing-env validation", () => {
-  const url = new URL(databasePoolUrl("postgresql://u:p@db/app?connection_limit=4&pool_timeout=7")!);
+  const url = new URL(databasePoolUrl("postgresql://u:p@db/app?connection_limit=4&pool_timeout=7&application_name=custom")!);
   expect(url.searchParams.get("connection_limit")).toBe("4");
   expect(url.searchParams.get("pool_timeout")).toBe("7");
+  expect(url.searchParams.get("application_name")).toBe("custom");
   expect(databasePoolUrl(undefined)).toBeUndefined();
 });

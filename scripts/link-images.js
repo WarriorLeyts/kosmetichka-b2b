@@ -6,6 +6,7 @@
 // /1c/[...path] route can serve it.
 
 import { PrismaClient } from "@prisma/client";
+import { databasePoolUrl } from "./database-pool.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -16,7 +17,7 @@ const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c")
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, "..");
 const IMPORT_DIR = path.join(DATA_1C, "import_files");
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({ datasourceUrl: databasePoolUrl(process.env.DATABASE_URL, "import") });
 
 const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp"]);
 
