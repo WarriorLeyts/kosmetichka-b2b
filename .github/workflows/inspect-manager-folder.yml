@@ -1,14 +1,26 @@
-name: Snapshot manager folder bindings
+name: Verify automatic manager folder rename
 on:
   push:
     branches: [ops/inspect-saida-folder-identity]
 permissions:
   contents: read
+  actions: read
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
+      - name: Wait for the exact server deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 90); do
+            result=$(gh run view 47852820498 -R WarriorLeyts/kosmetichka-b2b --json status,conclusion --jq '[.status,.conclusion]|@tsv')
+            if [ "$result" = $'completed\tsuccess' ]; then exit 0; fi
+            case "$result" in completed*) echo "Server deployment did not succeed"; exit 1 ;; esac
+            sleep 10
+          done
+          echo "Server deployment wait timed out"; exit 1
       - name: SSH key
         env:
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -23,24 +35,41 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Snapshot confirmed folder bindings
+      - name: Verify live manager registry and APIs
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'MANAGER_FOLDER_JS'
-          import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import path from 'node:path';import fs from 'node:fs';import crypto from 'node:crypto';
+          import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import path from 'node:path';import fs from 'node:fs';import crypto from 'node:crypto';import {execFileSync} from 'node:child_process';
           const cwd=process.cwd(),req=createRequire(path.join(cwd,'package.json'));const{PrismaClient}=req('@prisma/client');const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');const p=new PrismaClient({datasourceUrl:url.toString()});
-          const old='Сулейманова Сайде',next='Сайханова Милихан',ref='046aa150-29a6-11f0-a131-1c1b0d0c63d1',file='/tmp/kosmetichka-auto-manager-before-20261207.json';
+          const old='Сулейманова Сайде',next='Сайханова Милихан',ref='046aa150-29a6-11f0-a131-1c1b0d0c63d1',expected='ae3dbbe3fb83073204d9a2f6888442178e3cd76e';
+          const snapshot=JSON.parse(fs.readFileSync('/tmp/kosmetichka-auto-manager-before-20261207.json','utf8'));
           try {
-           const{odataGet}=await import(pathToFileURL(path.join(cwd,'scripts/onec-odata.js')).href);const f=await odataGet(`Catalog_Контрагенты(guid'${ref}')`,{$select:'Ref_Key,Description,IsFolder,DeletionMark'});
-           if(f.Description.trim()!==next||!f.IsFolder||f.DeletionMark)throw new Error('Confirmed folder identity differs from 1C');
-           const customers=await p.customer.findMany({select:{id:true,oneCId:true,manager:true,managerAcquiredAt:true,managerAcquisitionEligible:true}});
-           const staff=(await p.user.findMany({select:{id:true,name:true,oneCGroup:true,login:true,password:true,role:true}})).map(({login,password,role,...u})=>({...u,identityHash:crypto.createHash('sha256').update(JSON.stringify([login,password,role])).digest('hex')}));
-           if(!staff.some(s=>s.id===35&&[old,next].includes(s.oneCGroup)))throw new Error('Expected staff account 35 has a different group');
-           const cached=await p.oneCCustomer.findMany({select:{oneCId:true,manager:true}});const snapshot={at:new Date().toISOString(),old,next,ref,customers,staff,cached};
-           if(!fs.existsSync(file))fs.writeFileSync(file,JSON.stringify(snapshot),{mode:0o600,flag:'wx'});
-           const saved=JSON.parse(fs.readFileSync(file,'utf8'));console.log('AUTO_MANAGER_PREFLIGHT',JSON.stringify({snapshotAt:saved.at,customers:saved.customers.length,linkedCustomers:saved.customers.filter(c=>c.oneCId).length,staff:saved.staff.length,cached:saved.cached.length,oldCustomers:saved.customers.filter(c=>c.manager===old).length,oldCached:saved.cached.filter(c=>c.manager===old).length,staff35:saved.staff.find(s=>s.id===35)?.oneCGroup,folderVerified:true}));
+           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!==expected)throw new Error('Production revision is not the verified merge');
+           const {syncManagerGroups,readGroupRegistry,renameStoredManagerGroups}=await import(pathToFileURL(path.join(cwd,'scripts/onec-manager-renames.js')).href);const{canonicalGroupName}=await import(pathToFileURL(path.join(cwd,'scripts/onec-groups.js')).href);
+           const registry=await syncManagerGroups(p,process.env,true),folder=registry.folders.find(f=>f.key==='saida');
+           if(folder?.ref!==ref||folder.name!==next||canonicalGroupName(old,registry)!==next||registry.folders.filter(f=>f.manager&&f.ref).length!==6)throw new Error('Confirmed folder registry is incorrect');
+           if((await renameStoredManagerGroups(p)).length)throw new Error('Label migration was not complete after automatic synchronization');
+           const after=await p.customer.findMany({where:{id:{in:snapshot.customers.map(c=>c.id)}},select:{id:true,oneCId:true,manager:true,managerAcquiredAt:true,managerAcquisitionEligible:true}}),byId=new Map(after.map(c=>[c.id,c]));
+           let linkedPreserved=0;
+           for(const before of snapshot.customers){const c=byId.get(before.id);if(!c)throw new Error('A baseline customer is missing');if(before.oneCId){if(c.oneCId!==before.oneCId)throw new Error('A pre-existing customer/1C link changed');linkedPreserved++;}if(before.manager&&c.manager!==canonicalGroupName(before.manager,registry))throw new Error('A customer was reassigned instead of relabelled');if((c.managerAcquiredAt?.toISOString()??null)!==before.managerAcquiredAt)throw new Error('Customer acquisition timestamp changed');if((before.manager||before.oneCId||before.managerAcquiredAt)&&c.managerAcquisitionEligible!==before.managerAcquisitionEligible)throw new Error('Existing acquisition eligibility changed');}
+           const staff=await p.user.findMany({select:{id:true,name:true,oneCGroup:true,login:true,password:true,role:true}}),staffById=new Map(staff.map(u=>[u.id,u]));
+           for(const before of snapshot.staff){const u=staffById.get(before.id);if(!u)throw new Error('A baseline staff account is missing');const hash=crypto.createHash('sha256').update(JSON.stringify([u.login,u.password,u.role])).digest('hex');if(hash!==before.identityHash)throw new Error('Staff credentials or role changed');}
+           const manager=staffById.get(35);if(manager?.name!==next||manager.oneCGroup!==next)throw new Error('Staff 35 still has an old name/group');
+           const cached=await p.oneCCustomer.findMany({where:{oneCId:{in:snapshot.cached.map(c=>c.oneCId)}},select:{oneCId:true,manager:true}}),cachedById=new Map(cached.map(c=>[c.oneCId,c]));
+           for(const before of snapshot.cached){const c=cachedById.get(before.oneCId);if(!c||c.manager!==canonicalGroupName(before.manager,registry))throw new Error('Cached counterparty link/group changed');}
+           const admin=staff.find(u=>u.role==='admin');if(!admin)throw new Error('No admin account available for API verification');const {SignJWT}=await import(req.resolve('jose'));const secret=new TextEncoder().encode(process.env.JWT_SECRET);
+           async function request(user,route){const token=await new SignJWT({id:user.id,email:user.login,role:user.role}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('2m').sign(secret);const r=await fetch('https://kosmetichka-opt.ru'+route,{headers:{Cookie:'admin_token='+token},signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('API verification HTTP '+r.status+' '+route);return r.json();}
+           const groups=await request(manager,'/api/team/onec-groups'),me=await request(manager,'/api/team/me'),users=await request(admin,'/api/team/users'),detail=await request(admin,'/api/team/users/35');
+           if(!groups.groups.includes(next)||groups.groups.includes(old)||!users.groups.includes(next)||users.groups.includes(old)||!detail.groups.includes(next)||detail.user.oneCGroup!==next||me.oneCGroup!==next||me.name!==next||me.id!==35)throw new Error('Live API does not expose the new identity consistently');
+           const listed=users.users.find(u=>u.id===35);if(listed?.name!==next||listed.oneCGroup!==next)throw new Error('Staff list has an outdated profile');
+           for(const f of registry.folders.filter(f=>!f.manager))if(users.groups.includes(f.name))throw new Error('Admin-only group offered to manager accounts');
+           const anonymous=await fetch('https://kosmetichka-opt.ru/api/team/onec-groups',{signal:AbortSignal.timeout(15000)});if(![401,403].includes(anonymous.status))throw new Error('Anonymous access to staff groups allowed');
+           const saved=await readGroupRegistry(p);if(saved.folders.find(f=>f.key==='saida')?.ref!==ref)throw new Error('Registry identity was not persisted');
+           const oldCounts={customers:await p.customer.count({where:{manager:old}}),cached:await p.oneCCustomer.count({where:{manager:old}}),staff:await p.user.count({where:{oneCGroup:old}})};if(Object.values(oldCounts).some(Boolean))throw new Error('Old manager assignments remain');
+           const report={at:new Date().toISOString(),source,oldName:old,newName:next,folderRef:ref,staff35:{id:35,name:manager.name,oneCGroup:manager.oneCGroup},customersPreserved:after.length,linkedCustomersPreserved:linkedPreserved,cachedPreserved:cached.length,staffCredentialsPreserved:snapshot.staff.length,acquisitionHistoryPreserved:true,aliasesAccepted:true,idempotent:true,registryPersisted:true,knownManagerIdentities:6,teamGroupsApi:true,managerProfileApi:true,staffListApi:true,staffDetailApi:true,anonymousBlocked:true,oldCounts,oneCWriteRequests:0};
+           fs.writeFileSync('/tmp/kosmetichka-auto-manager-verification-20261207.json',JSON.stringify(report),{mode:0o600});console.log('AUTO_MANAGER_VERIFIED',JSON.stringify(report));
           } finally {await p.$disconnect()}
           MANAGER_FOLDER_JS
