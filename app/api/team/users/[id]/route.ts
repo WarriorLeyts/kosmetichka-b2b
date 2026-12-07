@@ -16,6 +16,7 @@ export async function GET(
   const userId = parseId(id);
   if (!userId) return badId();
 
+  const groups = await assignableGroups();
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -50,6 +51,6 @@ export async function GET(
       canDelete: !isSelf,
     },
     roleOptions: Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })),
-    groups: await assignableGroups(),
+    groups,
   });
 }

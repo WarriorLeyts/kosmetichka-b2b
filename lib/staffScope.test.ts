@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  cmsSetting: { findUnique: vi.fn() },
   user: { findUnique: vi.fn() },
   order: { count: vi.fn(), findUnique: vi.fn() },
   customer: { count: vi.fn(), findUnique: vi.fn() },
@@ -74,4 +75,12 @@ describe("staff notifications go to the customer's manager and admins", () => {
     db.customer.findUnique.mockResolvedValue({ manager: "Отдел Продаж" });
     expect(await recipientsWhere({ kind: "customer-request", customerId: 3, request: "wholesale", signup: true })).toEqual({ role: "admin" });
   });
+});
+
+it("keeps a renamed administrator-only folder out of manager scopes, pickers and notifications", async () => {
+ const {defaultGroupRegistry}=await import("../scripts/onec-groups.js");const registry=defaultGroupRegistry();const group=registry.folders.find(f=>f.key==='sales')!;group.aliases.push(group.name);group.name='Новый общий отдел';
+ db.cmsSetting.findUnique.mockResolvedValue({value:registry});db.user.findUnique.mockResolvedValue({oneCGroup:group.name});
+ expect(await staffScope({id:9,role:'manager'})).toEqual({all:false,group:null});
+ expect(await assignableGroups()).not.toContain(group.name);
+ db.customer.findUnique.mockResolvedValue({manager:group.name});expect(await recipientsWhere({kind:'customer-request',customerId:3,request:'wholesale',signup:true})).toEqual({role:'admin'});
 });

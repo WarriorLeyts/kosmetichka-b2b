@@ -1,3 +1,4 @@
+import { managerGroupRegistry } from "@/lib/onecManagerGroups";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ANY_STAFF, getStaffPayload, requireStaff } from "../_auth";
@@ -9,6 +10,7 @@ export async function GET() {
   const auth = await requireStaff(ANY_STAFF);
   if (!auth.ok) return auth.response;
 
+  await managerGroupRegistry(true);
   const user = await prisma.user.findUnique({
     where: { id: auth.session.id },
     select: { id: true, name: true, login: true, role: true, oneCGroup: true, createdAt: true },

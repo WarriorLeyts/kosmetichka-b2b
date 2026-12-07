@@ -1,6 +1,7 @@
+import { resolveCustomerGroup } from "./onecManagerGroups";
 import { saveCustomerManager } from "./saveCustomerManager";
 import { prisma } from "@/lib/prisma";
-import { IMPORT_GROUPS, canonicalGroupName } from "../scripts/onec-groups.js";
+import { IMPORT_GROUPS } from "../scripts/onec-groups.js";
 import { assignCounterparty } from "../scripts/onec-counterparty.js";
 import { kickOrderTo1C } from "@/lib/onecOrders";
 
@@ -10,6 +11,7 @@ import { kickOrderTo1C } from "@/lib/onecOrders";
  * contract), on the site the customer is linked to it and gets the group as his manager. A waiting order
  * of the customer goes to 1С right away (it may have been waiting for exactly this counterparty).
  */
+/** Bootstrap only; all runtime pickers/validation use the persisted folder registry. */
 export const CUSTOMER_GROUPS: readonly string[] = IMPORT_GROUPS;
 
 export function odataReady(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -19,15 +21,16 @@ export function odataReady(env: NodeJS.ProcessEnv = process.env): boolean {
 export type AssignResult = { ok: true; group: string; created: boolean; moved: boolean; contractCreated: boolean } | { ok: false; error: string };
 
 export async function assignCustomerGroup(customerId: number, group: string): Promise<AssignResult> {
-  const g = canonicalGroupName(group);
-  if (!CUSTOMER_GROUPS.includes(g)) return { ok: false, error: "Такой папки нет в списке" };
   if (!odataReady()) return { ok: false, error: "Нет связи с 1С (OData не настроен)" };
   const customer = await prisma.customer.findUnique({ where: { id: customerId } });
   if (!customer) return { ok: false, error: "Клиент не найден" };
   if (!["wholesale", "big_wholesale", "franchise"].includes(customer.priceType)) return { ok: false, error: "Розничные клиенты не создаются в 1С. Заказ отправляется существующему контрагенту по карте или телефону либо на «Покупатель с сайта»." };
+  const folder = await resolveCustomerGroup(group);
+  if (!folder) return { ok: false, error: "Такой папки нет в списке" };
+  const g = folder.name;
   let r: { ref: string; created: boolean; moved: boolean; contractCreated: boolean };
   try {
-    r = await assignCounterparty(customer, g);
+    r = await assignCounterparty(customer, g, process.env, folder.ref);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }

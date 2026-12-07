@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ after: vi.fn(), syncCustomerCard: vi.fn(), notifyStaffLater: vi.fn(), setCookie: vi.fn(), verifyRegistrationEmail: vi.fn(), consumeRegistrationEmail: vi.fn() }));
 const db = vi.hoisted(() => ({
+  cmsSetting: { findUnique: vi.fn() },
   customer: { findFirst: vi.fn(), create: vi.fn() },
   oneCCustomer: { findMany: vi.fn() },
   smsCode: { findFirst: vi.fn(), update: vi.fn() },

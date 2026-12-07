@@ -16,7 +16,7 @@ import { SITE_RETAIL_ENABLED } from "@/lib/siteMode";
 import { ADDRESS_REQUIRED, cleanAddress, needsShopAddress } from "@/lib/shopAddress";
 import { registrationPriceType } from "@/lib/oneCPriceType";
 import { notifyStaffLater } from "@/lib/staffNotify";
-import { IMPORT_GROUPS } from "@/scripts/onec-groups.js";
+import { customerGroupNames } from "@/lib/onecManagerGroups";
 import { uniqueOneCCustomer } from "@/lib/oneCCustomerMatch";
 
 
@@ -143,7 +143,7 @@ export async function POST(request: Request) {
   // Price access remains governed separately by registrationPriceType above.
   const shouldAutoApprove =
     AUTO_APPROVE_TYPES.has(effectivePriceType) ||
-    Boolean(oneCCustomer && IMPORT_GROUPS.includes(oneCCustomer.manager?.trim() || ""));
+    Boolean(oneCCustomer && (await customerGroupNames()).includes(oneCCustomer.manager?.trim() || ""));
 
   if (again) {
     // the old photos / videos go: the customer sends new ones (up to the same 10 files)

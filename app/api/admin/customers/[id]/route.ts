@@ -1,3 +1,4 @@
+import { resolveCustomerGroup } from "@/lib/onecManagerGroups";
 import { saveCustomerManager } from "@/lib/saveCustomerManager";
 import path from "path";
 import { unlink } from "fs/promises";
@@ -8,7 +9,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin, requireAdminRole } from "@/lib/auth";
 import { isWholesaleRole, maxAccess } from "@/lib/roles";
-import { CUSTOMER_GROUPS, odataReady } from "@/lib/onecCustomers";
+import { odataReady } from "@/lib/onecCustomers";
 import { assignCounterparty } from "@/scripts/onec-counterparty.js";
 import { kickOrderTo1C } from "@/lib/onecOrders";
 
@@ -68,14 +69,22 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     data.passwordChangedAt = new Date(); // the customer's old sessions end
   }
 
-  const group = body.manager !== undefined ? String(body.manager ?? "").trim() || null : current.manager;
+  let group = body.manager !== undefined ? String(body.manager ?? "").trim() || null : current.manager;
+  let folder: Awaited<ReturnType<typeof resolveCustomerGroup>> = null;
+  if (body.manager !== undefined && group && (isWholesaleRole(priceType) || priceType === "franchise")) {
+    folder = await resolveCustomerGroup(group);
+    if (!folder) return NextResponse.json({ error: "Выберите менеджера из групп 1С" }, { status: 400 });
+    group = folder.name;
+  }
   const ref = body.oneCId !== undefined ? String(body.oneCId ?? "").trim() || null : current.oneCId;
   if ((isWholesaleRole(priceType) || priceType === "franchise") && group && current.oneCId && !ref) {
     return NextResponse.json({ error: "Нельзя убрать код 1С, оставив назначенного менеджера. Для отвязки очистите оба поля." }, { status: 409 });
   }
-  const needsLink = (isWholesaleRole(priceType) || priceType === "franchise") && group && (!ref || group !== current.manager || ref !== current.oneCId || priceType !== current.priceType);
+  const needsLink = (isWholesaleRole(priceType) || priceType === "franchise") && !!group && (!ref || group !== current.manager || ref !== current.oneCId || priceType !== current.priceType);
   if (needsLink) {
-    if (!CUSTOMER_GROUPS.includes(group)) return NextResponse.json({ error: "Выберите менеджера из групп 1С" }, { status: 400 });
+    folder ??= await resolveCustomerGroup(group!);
+    if (!folder) return NextResponse.json({ error: "Выберите менеджера из групп 1С" }, { status: 400 });
+    group = folder.name;
     if (!odataReady()) return NextResponse.json({ error: "Нет связи с 1С. Назначение менеджера не сохранено." }, { status: 503 });
     // Validate the unique phone before creating/moving anything in 1C.
     const phone = body.phone !== undefined ? String(body.phone ?? "").trim() || null : current.phone;
@@ -84,7 +93,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       const linked = await assignCounterparty({ ...current, oneCId: ref, phone, priceType,
         name: body.name !== undefined ? String(body.name).trim() : current.name,
         companyName: body.companyName !== undefined ? String(body.companyName).trim() : current.companyName,
-      }, group);
+      }, group, process.env, folder.ref);
       data.oneCId = linked.ref;
       data.manager = group;
 
