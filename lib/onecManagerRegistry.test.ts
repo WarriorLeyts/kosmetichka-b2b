@@ -48,3 +48,11 @@ describe("atomic automatic manager label synchronization", () => {
   const{db}=memoryDb();io.rows.mockResolvedValue(rows());await Promise.all([syncManagerGroups(db),syncManagerGroups(db)]);expect(io.rows).toHaveBeenCalledTimes(1);await syncManagerGroups(db);expect(io.rows).toHaveBeenCalledTimes(1);
  });
 });
+
+
+it("anchors all six managers to fixed IDs and accepts the confirmed former Saida folder name", () => {
+ const registry=defaultGroupRegistry();
+ expect(registry.folders.filter(f=>f.manager).every(f=>!!f.ref)).toBe(true);
+ expect(canonicalGroupName("Сулейманова Сайде",registry)).toBe("Сайханова Милихан");
+ expect(registry.folders.find(f=>f.key==="saida")).toMatchObject({name:"Сайханова Милихан",ref:"046aa150-29a6-11f0-a131-1c1b0d0c63d1",manager:true});
+});

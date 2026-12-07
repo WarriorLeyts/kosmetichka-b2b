@@ -7,7 +7,7 @@ export const GROUP_DEFINITIONS = [
   { key: "tamila", ref: "396ef4fb-5e1c-11ef-a0b2-f4b5203bf9a5", name: "Бажаева Тамила", manager: true, aliases: ["Даудова Радима"] },
   { key: "milana", ref: "8edfba62-e77f-11ef-a0e5-1c1b0d0c63d1", name: "Лорсанова Милана", manager: true, aliases: [] },
   { key: "petka", ref: "c303353a-fe47-11ef-a10b-f4b5203bf9a5", name: "Петька Сагаипова", manager: true, aliases: [] },
-  { key: "saida", ref: null, name: "Сулейманова Сайде", manager: true, aliases: [] },
+  { key: "saida", ref: "046aa150-29a6-11f0-a131-1c1b0d0c63d1", name: "Сайханова Милихан", manager: true, aliases: ["Сулейманова Сайде"] },
   { key: "unassigned-rayana", ref: null, name: "Раяна", manager: false, aliases: [] },
   { key: "sales", ref: "48ed83b0-1ce0-11ef-9395-0008caad2348", name: "Отдел Продаж", manager: false, aliases: [] },
 ];
