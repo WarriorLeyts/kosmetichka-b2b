@@ -55,7 +55,7 @@ export function canonicalGroupName(value, registry = defaultGroupRegistry()) {
 export function reconcileGroupRegistry(previous, rows) {
   const old = parseGroupRegistry(previous);
   const folders = old.folders.map(f => {
-    const matches = rows.filter(r => f.ref ? String(r.Ref_Key).toLowerCase() === f.ref.toLowerCase() : String(r.Description || "").trim() === f.name);
+    const matches = rows.filter(r => f.ref ? String(r.Ref_Key).toLowerCase() === f.ref.toLowerCase() : !r.DeletionMark && r.IsFolder !== false && String(r.Description || "").trim() === f.name);
     if (!matches.length && !f.ref && !f.manager) return f; // legacy optional administrator folder
     if (matches.length !== 1 || matches[0].DeletionMark || matches[0].IsFolder === false || !String(matches[0].Description || "").trim()) throw new Error(`Не найдена или неоднозначна папка менеджера 1С «${f.name}»; очистка привязок остановлена`);
     const row = matches[0], name = String(row.Description).trim();

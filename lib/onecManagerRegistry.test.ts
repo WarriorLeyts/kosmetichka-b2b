@@ -56,3 +56,12 @@ it("anchors all six managers to fixed IDs and accepts the confirmed former Saida
  expect(canonicalGroupName("Сулейманова Сайде",registry)).toBe("Сайханова Милихан");
  expect(registry.folders.find(f=>f.key==="saida")).toMatchObject({name:"Сайханова Милихан",ref:"046aa150-29a6-11f0-a131-1c1b0d0c63d1",manager:true});
 });
+
+
+it("ignores deleted optional legacy admin folders while retaining the fixed group policy", () => {
+ const a=rows();a.push({Ref_Key:"cccccccc-cccc-cccc-cccc-cccccccccccc",Description:"Раяна",IsFolder:true,DeletionMark:true});
+ const registry=reconcileGroupRegistry(defaultGroupRegistry(),a);
+ expect(registry.folders.filter(f=>f.manager)).toHaveLength(6);
+ expect(registry.folders.find(f=>f.key==="unassigned-rayana")).toMatchObject({name:"Раяна",ref:null,manager:false});
+ expect(registry.folders.find(f=>f.key==="saida")?.name).toBe("Сайханова Милихан");
+});
