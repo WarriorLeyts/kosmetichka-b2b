@@ -42,8 +42,14 @@ describe("SMS daily limits (P2-05)", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("5 codes to one number in a day → refused, nothing sent", async () => {
-    phoneDay = 5;
+  it.each([5, 6])("allows the next code after %i requests on this number", async (sent) => {
+    phoneDay = sent;
+    expect((await POST(req())).status).toBe(200);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("7 codes to one number in a day → refused, nothing sent", async () => {
+    phoneDay = 7;
     const r = await POST(req());
     expect(r.status).toBe(429);
     expect((await r.json()).error).toMatch(/завтра/);

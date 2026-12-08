@@ -12,7 +12,7 @@ function generateCode(): string {
 }
 
 /** SMS a day: per phone number, per IP, for the whole site (audit P2-05) */
-const SMS_PHONE_DAY = 5;
+const SMS_PHONE_DAY = 7;
 const SMS_IP_DAY = 20;
 const SMS_SITE_DAY = 300;
 
