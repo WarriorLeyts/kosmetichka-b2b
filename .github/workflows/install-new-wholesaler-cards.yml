@@ -60,6 +60,20 @@ jobs:
           mv "$HOME/kosmetichka-team-web" "$backup"
           mv "$stage" "$HOME/kosmetichka-team-web"
           echo 'TEAM_WHOLESALERS_INSTALLED'
+          python3 - <<'CHECK_DISK'
+          import os,re,gzip,json
+          root=os.path.expanduser('~/kosmetichka-team-web')
+          for name in ['index.html','index.html.gz','index.html.br']:
+            p=os.path.join(root,name)
+            if not os.path.exists(p):continue
+            b=open(p,'rb').read()
+            if name.endswith('.gz'):b=gzip.decompress(b)
+            if name.endswith('.br'):continue
+            print('TEAM_DISK_INDEX',name,re.findall(rb'entry-[a-f0-9]+\.js',b)[0].decode())
+          CHECK_DISK
+          nginx -t
+          systemctl reload nginx
+          echo 'TEAM_NGINX_RELOADED'
           INSTALL_TEAM
       - name: Verify live API and cohort against the database
         env:
