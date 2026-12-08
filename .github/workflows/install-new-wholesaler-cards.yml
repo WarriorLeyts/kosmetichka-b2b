@@ -1,0 +1,102 @@
+name: Publish and verify new wholesale customer cards
+on:
+  push:
+    branches: [ops/install-new-wholesaler-cards]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Wait for exact backend and Team web builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for target in WarriorLeyts/kosmetichka-b2b:48040354680 WarriorLeyts/kosmetichka-app:48040365332; do
+            for attempt in $(seq 1 120); do
+              result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
+              if [ "$result" = $'completed\tsuccess' ]; then break; fi
+              case "$result" in completed*) echo "Required build failed"; exit 1 ;; esac
+              [ "$attempt" -lt 120 ] || exit 1
+              sleep 10
+            done
+          done
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Install only the Team admin website
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/wholesale-release/staff"
+          gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/wholesale-release"
+          cd "$RUNNER_TEMP/wholesale-release"
+          tar -xzf kosmetichka-team-web.tar.gz -C staff
+          test -s staff/index.html
+          python -c "import pathlib; assert any('/api/team/dashboard/new-wholesalers' in p.read_text() for p in pathlib.Path('staff/_expo/static/js/web').glob('*.js'))"
+          sha256sum kosmetichka-team-web.tar.gz
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'set -e; test ! -e ~/kosmetichka-team-web.wholesaler-cards-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.wholesaler-cards-stage'
+          export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ServerAliveInterval=30"
+          rsync -azc --timeout=120 staff/ "${USER:-root}@$HOST:kosmetichka-team-web.wholesaler-cards-stage/"
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'INSTALL_TEAM'
+          stage="$HOME/kosmetichka-team-web.wholesaler-cards-stage"
+          test -s "$stage/index.html"
+          find "$stage" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.json' -o -name '*.svg' -o -name '*.ttf' \) -size +1k -print0 | while IFS= read -r -d '' item; do brotli -q 6 -k -f "$item"; gzip -9 -k -f "$item"; done
+          chmod -R a+rX "$stage"
+          backup="$HOME/kosmetichka-team-web.before-wholesaler-cards-$(date +%s)"
+          mv "$HOME/kosmetichka-team-web" "$backup"
+          mv "$stage" "$HOME/kosmetichka-team-web"
+          echo 'TEAM_WHOLESALERS_INSTALLED'
+          INSTALL_TEAM
+      - name: Verify live API and cohort against the database
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'WHOLESALE_JS'
+          import {createRequire} from 'node:module';import {execFileSync} from 'node:child_process';import fs from 'node:fs';import path from 'node:path';
+          const req=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=req('@prisma/client');
+          const u=new URL(process.env.DATABASE_URL);u.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:u.toString()});
+          const expected='a7bdf0dae9cf601948db1bd5c0f19bd3c8ad02c7',source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!==expected)throw Error('Unexpected deployed revision');
+          try{
+           const admin=await db.user.findFirst({where:{role:'admin'},select:{id:true,login:true,role:true}});if(!admin)throw Error('No admin');
+           const {SignJWT}=await import(req.resolve('jose'));
+           async function call(route,role='admin'){const token=await new SignJWT({id:admin.id,email:admin.login,role}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('2m').sign(new TextEncoder().encode(process.env.JWT_SECRET));const r=await fetch('https://kosmetichka-opt.ru'+route,{headers:{Cookie:'admin_token='+token},signal:AbortSignal.timeout(30000)});return{status:r.status,data:await r.json(),cache:r.headers.get('cache-control')}}
+           const summaries=[];
+           for(const period of['today','7d','30d','all']){
+            const d=await call('/api/team/dashboard?period='+period);if(d.status!==200)throw Error('Dashboard status '+d.status);
+            const q='period='+period+'&asOf='+encodeURIComponent(d.data.periodTo),first=await call('/api/team/dashboard/new-wholesalers?'+q);if(first.status!==200)throw Error('Details status '+first.status);
+            if(first.data.totalCustomers!==d.data.acquisition.newWholesale||!first.cache.includes('no-store'))throw Error('Counter/details mismatch');
+            const from=d.data.periodFrom?new Date(d.data.periodFrom):null,to=new Date(d.data.periodTo),qualifying={status:{not:'cancelled'},priceType:{in:['wholesale','big_wholesale']}};
+            const candidates=await db.customer.findMany({where:{managerAcquiredAt:{not:null,lte:to},orders:{some:qualifying}},select:{id:true,managerAcquiredAt:true,orders:{where:qualifying,orderBy:[{createdAt:'asc'},{id:'asc'}],take:1,select:{createdAt:true}}}});
+            const expectedIds=candidates.filter(c=>{const t=Math.max(c.managerAcquiredAt.getTime(),c.orders[0].createdAt.getTime());return(!from||t>=from.getTime())&&t<=to.getTime()}).map(c=>c.id).sort((a,b)=>a-b);
+            const clients=[...first.data.customers];for(let page=2;clients.length<first.data.totalCustomers;page++){if(page>200)throw Error('Pagination loop');const more=await call('/api/team/dashboard/new-wholesalers?'+q+'&page='+page);if(more.status!==200||!more.data.customers.length)throw Error('Customer pagination failed');clients.push(...more.data.customers)}
+            if(JSON.stringify(clients.map(c=>c.id).sort((a,b)=>a-b))!==JSON.stringify(expectedIds))throw Error('Raw cohort differs');
+            const where={...qualifying,customerId:{in:expectedIds},createdAt:{...(from?{gte:from}:{}),lte:to}};
+            const totals=await db.order.aggregate({where,_sum:{total:true},_count:{id:true}});
+            if(first.data.totalOrders!==totals._count.id||first.data.totalAmount!==(totals._sum.total??0))throw Error('Totals differ from database');
+            if(clients.reduce((s,c)=>s+c.ordersCount,0)!==first.data.totalOrders||clients.reduce((s,c)=>s+c.ordersTotal,0)!==first.data.totalAmount)throw Error('Card totals differ');
+            let checkedOrders=0;
+            for(const client of clients.slice(0,2)){const o=await call('/api/team/dashboard/new-wholesalers?'+q+'&customerId='+client.id);if(o.status!==200)throw Error('Orders failed');const raw=await db.order.findMany({where:{...where,customerId:client.id},orderBy:[{createdAt:'desc'},{id:'desc'}],take:20,select:{id:true,total:true,status:true}});if(JSON.stringify(o.data.orders.map(x=>({id:x.id,total:x.total,status:x.status})))!==JSON.stringify(raw))throw Error('Orders differ');if(o.data.orders.some(x=>x.status==='exported'&&x.statusLabel!=='В 1С'))throw Error('Wrong completion label');checkedOrders+=raw.length;}
+            summaries.push({period,customers:first.data.totalCustomers,orders:first.data.totalOrders,total:first.data.totalAmount,checkedOrders});
+           }
+           for(const role of['manager','picker']){const r=await call('/api/team/dashboard/new-wholesalers?period=all',role);if(r.status!==403)throw Error('Role was not denied: '+role)}
+           const guest=await fetch('https://kosmetichka-opt.ru/api/team/dashboard/new-wholesalers?period=all',{signal:AbortSignal.timeout(15000)});if(guest.status!==401)throw Error('Guest was not denied');
+           const invalid=await call('/api/team/dashboard/new-wholesalers?page=0');if(invalid.status!==400)throw Error('Bad request accepted');
+           const report={at:new Date().toISOString(),source,summaries,adminOnly:true,cohortMatchesDatabase:true,ordersMatchDatabase:true,snapshotMatchesCounter:true,realDatabaseWrites:0};fs.writeFileSync('/tmp/kosmetichka-new-wholesalers-verification.json',JSON.stringify(report),{mode:0o600});console.log('WHOLESALERS_VERIFIED',JSON.stringify(report));
+          }finally{await db.$disconnect()}
+          WHOLESALE_JS
