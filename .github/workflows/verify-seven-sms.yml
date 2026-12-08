@@ -1,0 +1,63 @@
+name: Verify seven SMS registration requests
+on:
+  push:
+    branches: [ops/verify-seven-sms-requests]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Wait for exact deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 90); do
+            result=$(gh run view 48020822377 -R WarriorLeyts/kosmetichka-b2b --json status,conclusion --jq '[.status,.conclusion]|@tsv')
+            if [ "$result" = $'completed\tsuccess' ]; then exit 0; fi
+            case "$result" in completed*) echo "Server deployment did not succeed"; exit 1 ;; esac
+            sleep 10
+          done
+          exit 1
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$HOST" ]; then
+            echo "::error::Не заданы секреты DEPLOY_SSH_KEY / DEPLOY_HOST"; exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Verify deployed quota without sending SMS
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --input-type=module' <<'SMS_SEVEN_JS'
+          import {createRequire} from 'node:module';import {execFileSync} from 'node:child_process';import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';
+          const cwd=process.cwd(),req=createRequire(path.join(cwd,'package.json')),expected='df26ffad685cce438fc7312029fdbf85bb864844';
+          const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!==expected)throw new Error('Production revision differs from the verified merge');
+          const route=fs.readFileSync(path.join(cwd,'app/api/auth/sms/send/route.ts'),'utf8');if(!/const SMS_PHONE_DAY = 7;/.test(route))throw new Error('Deployed phone limit is not seven');
+          const ts=req('typescript'),js=ts.transpileModule(route,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+          const cases=[];
+          for(const sent of [5,6,7]) {
+           let smsCalls=0,creates=0;const module={exports:{}};
+           const db={smsCode:{count:async({where})=>where.phone?sent:0,findFirst:async()=>null,updateMany:async()=>({count:0}),deleteMany:async()=>({count:0}),create:async()=>{creates++;return{}}},loginAttempt:{findUnique:async()=>null,upsert:async()=>({}),update:async()=>({})}};
+           const dependencies={'crypto':req('crypto'),'next/server':{NextResponse:{json:(data,options)=>Response.json(data,options)}},'@/lib/prisma':{prisma:db},'@/lib/phone':{toSmsAeroPhone:()=> '79990001122'},'@/lib/rateLimit':{getClientIp:()=> 'verification'},'@/lib/mail':{sendMail:async()=>{throw new Error('Mail must not be sent during verification')}},'@/lib/sms':{sendSmsAero:async()=>{smsCalls++;return true}}};
+           vm.runInNewContext(js,{module,exports:module.exports,require:name=>{if(!(name in dependencies))throw new Error('Unexpected dependency '+name);return dependencies[name]},process:{env:{}},console:{error:()=>{}},Request,Response,Date,Buffer});
+           const result=await module.exports.POST(new Request('https://verification.invalid/api/auth/sms/send',{method:'POST',body:JSON.stringify({phone:'+79990001122'})}));
+           const allowed=sent<7;if(result.status!==(allowed?200:429)||smsCalls!==(allowed?1:0)||creates!==(allowed?1:0))throw new Error('Incorrect SMS quota boundary');
+           cases.push({requestNumber:sent+1,status:result.status,mockedSenderCalls:smsCalls});
+          }
+          const invalid=await fetch('https://kosmetichka-opt.ru/api/auth/sms/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({phone:''}),signal:AbortSignal.timeout(15000)});if(invalid.status!==400)throw new Error('Live SMS endpoint validation failed: '+invalid.status);
+          const report={at:new Date().toISOString(),source,phonePer24Hours:7,deployedSourceVerified:true,boundaryCases:cases,liveInvalidPhoneStatus:invalid.status,realSmsSent:0,realDatabaseWrites:0};
+          fs.writeFileSync('/tmp/kosmetichka-sms-seven-verification.json',JSON.stringify(report),{mode:0o600});console.log('SMS_SEVEN_VERIFIED',JSON.stringify(report));
+          SMS_SEVEN_JS
