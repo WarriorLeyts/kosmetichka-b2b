@@ -25,12 +25,15 @@ export function cardCustomers(rows: { price: number; total: number; quantity: nu
   }
   return { paidCards: paid.size, freeCards: free.size };
 }
-export function wholesaleCohort(rows: { managerAcquiredAt: Date | null; orders: { createdAt: Date }[] }[], from: Date | null, to: Date) {
+export function wholesaleCohortRows<T extends { managerAcquiredAt: Date | null; orders: { createdAt: Date }[] }>(rows: T[], from: Date | null, to: Date): T[] {
   return rows.filter(r => {
     if (!r.managerAcquiredAt || !r.orders[0]) return false;
     const qualifiedAt = Math.max(r.managerAcquiredAt.getTime(), r.orders[0].createdAt.getTime());
     return (!from || qualifiedAt >= from.getTime()) && qualifiedAt <= to.getTime();
-  }).length;
+  });
+}
+export function wholesaleCohort(rows: { managerAcquiredAt: Date | null; orders: { createdAt: Date }[] }[], from: Date | null, to: Date) {
+  return wholesaleCohortRows(rows, from, to).length;
 }
 export const CARD_ITEM_WHERE = { productName: { equals: CARD_PRODUCT_NAME, mode: "insensitive" as const } };
 export const ACQUISITION_START_KEY = "analytics.manager-acquisition-start";

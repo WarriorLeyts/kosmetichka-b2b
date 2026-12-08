@@ -4,7 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { ORDER_STATUS_LABELS } from "@/lib/orderStatus";
 import { ADMIN_MANAGER, requireStaff } from "../_auth";
 import { customerScopeWhere, orderScopeWhere, staffScope } from "@/lib/staffScope";
-import { ACQUISITION_START_KEY, ACTIVE_DASHBOARD_STATUSES, CARD_ITEM_WHERE, WHOLESALE_ORDER_TYPES, cardCustomers, dashboardRange, wholesaleCohort } from "@/lib/dashboardMetrics";
+import { ACQUISITION_START_KEY, ACTIVE_DASHBOARD_STATUSES, CARD_ITEM_WHERE, cardCustomers, dashboardRange } from "@/lib/dashboardMetrics";
+import { loadWholesaleCohort } from "@/lib/wholesaleAcquisition";
 
 export const dynamic = "force-dynamic";
 /** The selected Moscow period applies to the whole summary. No period keeps legacy app scope. */
@@ -49,16 +50,13 @@ export async function GET(request: Request) {
     const [cards, acquired, start] = await Promise.all([
       prisma.orderItem.findMany({ where: { ...CARD_ITEM_WHERE, order: { status: "exported", createdAt: range.createdAt } },
         select: { price: true, total: true, quantity: true, order: { select: { customerId: true } } } }),
-      prisma.customer.findMany({ where: { managerAcquiredAt: { not: null, lte: range.to },
-        orders: { some: { status: { not: "cancelled" }, priceType: { in: WHOLESALE_ORDER_TYPES } } } },
-        select: { managerAcquiredAt: true, orders: { where: { status: { not: "cancelled" }, priceType: { in: WHOLESALE_ORDER_TYPES } },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 1, select: { createdAt: true } } } }),
+      loadWholesaleCohort(range),
       prisma.cmsSetting.findUnique({ where: { key: ACQUISITION_START_KEY }, select: { value: true } }),
     ]);
     const stored = start?.value as { startedAt?: string } | null;
     const trackingSince = stored?.startedAt && Number.isFinite(Date.parse(stored.startedAt)) ? stored.startedAt : null;
     const historyPartial = !trackingSince || !range.from || range.from.getTime() < Date.parse(trackingSince);
-    acquisition = { ...cardCustomers(cards), newWholesale: trackingSince ? wholesaleCohort(acquired, range.from, range.to) : null,
+    acquisition = { ...cardCustomers(cards), newWholesale: trackingSince ? acquired.length : null,
       wholesaleTrackingSince: trackingSince, wholesaleHistoryPartial: historyPartial };
   }
   return NextResponse.json({
