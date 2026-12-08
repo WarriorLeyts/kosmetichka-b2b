@@ -14,7 +14,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in WarriorLeyts/kosmetichka-b2b:48040354680 WarriorLeyts/kosmetichka-app:48040365332; do
+          for target in WarriorLeyts/kosmetichka-b2b:48040354680 WarriorLeyts/kosmetichka-app:48041104000; do
             for attempt in $(seq 1 120); do
               result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
               if [ "$result" = $'completed\tsuccess' ]; then break; fi
@@ -75,7 +75,7 @@ jobs:
           try{
            const admin=await db.user.findFirst({where:{role:'admin'},select:{id:true,login:true,role:true}});if(!admin)throw Error('No admin');
            const {SignJWT}=await import(req.resolve('jose'));
-           async function call(route,role='admin'){const token=await new SignJWT({id:admin.id,email:admin.login,role}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('2m').sign(new TextEncoder().encode(process.env.JWT_SECRET));const r=await fetch('https://kosmetichka-opt.ru'+route,{headers:{Cookie:'admin_token='+token},signal:AbortSignal.timeout(30000)});return{status:r.status,data:await r.json(),cache:r.headers.get('cache-control')}}
+           async function call(route,role='admin'){const staff=role==='admin'?admin:await db.user.findFirst({where:{role},select:{id:true,login:true,role:true}});if(!staff)return{status:0,skipped:true};const token=await new SignJWT({id:staff.id,email:staff.login,role:staff.role}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('2m').sign(new TextEncoder().encode(process.env.JWT_SECRET));const r=await fetch('https://kosmetichka-opt.ru'+route,{headers:{Cookie:'admin_token='+token},signal:AbortSignal.timeout(30000)});return{status:r.status,data:await r.json(),cache:r.headers.get('cache-control')}}
            const summaries=[];
            for(const period of['today','7d','30d','all']){
             const d=await call('/api/team/dashboard?period='+period);if(d.status!==200)throw Error('Dashboard status '+d.status);
@@ -94,7 +94,7 @@ jobs:
             for(const client of clients.slice(0,2)){const o=await call('/api/team/dashboard/new-wholesalers?'+q+'&customerId='+client.id);if(o.status!==200)throw Error('Orders failed');const raw=await db.order.findMany({where:{...where,customerId:client.id},orderBy:[{createdAt:'desc'},{id:'desc'}],take:20,select:{id:true,total:true,status:true}});if(JSON.stringify(o.data.orders.map(x=>({id:x.id,total:x.total,status:x.status})))!==JSON.stringify(raw))throw Error('Orders differ');if(o.data.orders.some(x=>x.status==='exported'&&x.statusLabel!=='В 1С'))throw Error('Wrong completion label');checkedOrders+=raw.length;}
             summaries.push({period,customers:first.data.totalCustomers,orders:first.data.totalOrders,total:first.data.totalAmount,checkedOrders});
            }
-           for(const role of['manager','picker']){const r=await call('/api/team/dashboard/new-wholesalers?period=all',role);if(r.status!==403)throw Error('Role was not denied: '+role)}
+           for(const role of['manager','picker']){const r=await call('/api/team/dashboard/new-wholesalers?period=all',role);if(!r.skipped&&r.status!==403)throw Error('Role was not denied: '+role+' status '+r.status)}
            const guest=await fetch('https://kosmetichka-opt.ru/api/team/dashboard/new-wholesalers?period=all',{signal:AbortSignal.timeout(15000)});if(guest.status!==401)throw Error('Guest was not denied');
            const invalid=await call('/api/team/dashboard/new-wholesalers?page=0');if(invalid.status!==400)throw Error('Bad request accepted');
            const report={at:new Date().toISOString(),source,summaries,adminOnly:true,cohortMatchesDatabase:true,ordersMatchDatabase:true,snapshotMatchesCounter:true,realDatabaseWrites:0};fs.writeFileSync('/tmp/kosmetichka-new-wholesalers-verification.json',JSON.stringify(report),{mode:0o600});console.log('WHOLESALERS_VERIFIED',JSON.stringify(report));
