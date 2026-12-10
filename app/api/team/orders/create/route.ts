@@ -73,7 +73,7 @@ export async function POST(request: Request) {
   try {
     const result = await prisma.$transaction(async tx => {
       // Persistent deduplication, including simultaneous requests and retries after a server restart.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`staff-create:${auth.session.id}:${requestId}`}))`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`staff-create:${auth.session.id}:${requestId}`}))::text`;
       const repeated = repeatResult(await tx.adminAuditLog.findFirst({ where: receiptWhere, select: { after: true } }));
       if (repeated) return repeated;
       const fresh = await tx.customer.findUnique({ where: { id: customerId }, select: { updatedAt: true } });
