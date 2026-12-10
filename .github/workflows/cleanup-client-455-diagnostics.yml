@@ -1,0 +1,37 @@
+name: Remove temporary client 455 diagnostic logs and branches
+on:
+  push:
+    branches: [ops/cleanup-client-455-diagnostics]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove only this task's completed diagnostic logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo=WarriorLeyts/kosmetichka-b2b
+          for run in 48548521596 48548595038 48549151692; do
+            status=$(gh run view "$run" -R "$repo" --json status --jq .status)
+            test "$status" = completed
+            gh api -X DELETE "repos/$repo/actions/runs/$run/logs"
+            echo "REMOVED_TEMP_LOGS $run"
+          done
+      - name: Remove only unchanged temporary diagnostic branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          repo=WarriorLeyts/kosmetichka-b2b
+          for target in ops/diagnose-client-455:94639e6e44036a780b4f2df8a1221a24d0b635f5 ops/link-client-455:7c787d3b508fe6aba2a8bdb9357e6c8ce1a5c03b; do
+            branch="${target%:*}"
+            expected="${target##*:}"
+            actual=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)
+            test "$actual" = "$expected"
+            gh api -X DELETE "repos/$repo/git/refs/heads/$branch"
+            echo "REMOVED_TEMP_BRANCH $branch"
+          done
