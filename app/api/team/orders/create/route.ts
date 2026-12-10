@@ -40,7 +40,10 @@ export async function POST(request: Request) {
   if (!items.length) return body.action === "preview" ? json({ customer: client, lines: [], total: 0, minimum: 0, quoteToken: null }) : json({ error: "Добавьте товары в заказ" }, 400);
   const requestId = requestIdOf(body);
   if (body.action === "create" && !requestId) return json({ error: "Обновите страницу и повторите создание заказа" }, 400);
-  const receiptWhere = { action: ACTION, userId: auth.session.id, after: { path: ["requestId"], equals: requestId ?? "" } };
+  const receiptWhere = { action: ACTION, userId: auth.session.id, AND: [
+    { after: { path: ["requestId"], equals: requestId ?? "" } },
+    { after: { path: ["customerId"], equals: customerId } },
+  ] };
   const repeatResult = (receipt: { after: Prisma.JsonValue } | null) => {
     const value = receipt?.after as { orderId?: number; customerId?: number } | null;
     return value?.orderId && value.customerId === customerId ? { orderId: value.orderId, status: "assembly", repeated: true } : null;
