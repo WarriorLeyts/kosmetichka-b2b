@@ -16,6 +16,8 @@ import { createHash } from "crypto";
 import { resolveCustomerPriceType, priceFor, pricingCampaignActive, type PriceType } from "@/lib/pricing";
 import { pricingCustomer } from "@/lib/siteMode";
 import { catalogFlightKey, shareCatalogRequest } from "@/lib/catalogRequestFlight";
+import { ADMIN_MANAGER, requireStaff } from "../../team/_auth";
+import { staffSeesCustomer } from "@/lib/staffScope";
 import { noStoreProductResponse } from "@/lib/productResponse";
 
 const SORTS = ["popularity", "price_asc", "price_desc", "name"] as const;
@@ -154,7 +156,16 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const { searchParams } = new URL(request.url);
 
   // Проверяем авторизацию
-  const { customer: payload, staff } = await catalogViewer(request, cookieStore);
+  let { customer: payload, staff } = await catalogViewer(request, cookieStore);
+  const forCustomer = new URL(request.url).searchParams.get("forCustomer");
+  if (forCustomer !== null) {
+    const auth = await requireStaff(ADMIN_MANAGER);
+    if (!auth.ok) return auth.response;
+    const id = Number(forCustomer);
+    if (!Number.isSafeInteger(id) || id <= 0 || !(await staffSeesCustomer(auth.session, id))) return NextResponse.json({ error: "Клиент не найден" }, { status: 404 });
+    payload = { id };
+    staff = null;
+  }
   const isStaff = ["admin", "manager"].includes(String(staff?.role ?? ""));
   const photoWhere = catalogPhotoWhere(isStaff);
   const isAuthenticated = Boolean(payload?.id) || ["admin", "manager", "picker"].includes(String(staff?.role ?? ""));

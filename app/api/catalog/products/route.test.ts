@@ -1,3 +1,6 @@
+const staffContext = vi.hoisted(() => ({ role: 'none', visible: false }));
+vi.mock('../../team/_auth', () => ({ ADMIN_MANAGER: ['admin','manager'], requireStaff: async (roles: string[]) => roles.includes(staffContext.role) ? {ok:true,session:{id:7,role:staffContext.role}} : {ok:false,response:Response.json({error:'Forbidden'},{status:401})} }));
+vi.mock('@/lib/staffScope', () => ({ staffSeesCustomer: async () => staffContext.visible }));
 vi.mock("@/lib/brandVisibility", () => ({ visibleBrandsWhere: async () => ({}) }));
 import { LEGACY_CAMPAIGN } from "@/lib/campaign";
 import { describe, expect, it, vi } from "vitest";
@@ -82,4 +85,10 @@ describe("arrival quick filters", () => {
     expect(where.AND).toBeTruthy();
     expect(where.hidden).toBe(false);
   });
+});
+
+describe('staff selects a customer for order catalog',()=>{
+ it('does not trust forCustomer without a staff session',async()=>{staffContext.role='none';expect((await GET(new Request('https://x/api/catalog/products?forCustomer=3'))).status).toBe(401);});
+ it('rejects another managers customer before reading products',async()=>{staffContext.role='manager';staffContext.visible=false;const before=db.product.groupBy.mock.calls.length;expect((await GET(new Request('https://x/api/catalog/products?forCustomer=3&facets=brand'))).status).toBe(404);expect(db.product.groupBy.mock.calls.length).toBe(before);staffContext.role='none';});
+ it('uses the selected customer tariff and ordinary catalog restrictions',async()=>{staffContext.role='manager';staffContext.visible=true;db.customer.findUnique.mockResolvedValue({priceType:'wholesale',loyaltyCard:null,maxmaDiscount:false});db.product.groupBy.mockResolvedValue([]);const r=await GET(new Request('https://x/api/catalog/products?forCustomer=3&facets=brand'));expect(r.status).toBe(200);expect(db.customer.findUnique.mock.calls.at(-1)?.[0].where.id).toBe(3);expect(db.product.groupBy.mock.calls.at(-1)?.[0].where.hidden).toBe(false);staffContext.role='none';staffContext.visible=false;});
 });
