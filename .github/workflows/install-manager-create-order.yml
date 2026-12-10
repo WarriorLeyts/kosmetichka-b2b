@@ -14,7 +14,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in WarriorLeyts/kosmetichka-b2b:48505472234 WarriorLeyts/kosmetichka-app:48506177802; do
+          for target in WarriorLeyts/kosmetichka-b2b:48507407478 WarriorLeyts/kosmetichka-app:48506177802; do
             for attempt in $(seq 1 120); do
               result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
               if [ "$result" = $'completed\tsuccess' ]; then break; fi
@@ -85,9 +85,10 @@ jobs:
           import {createRequire} from 'node:module';import {execFileSync} from 'node:child_process';import fs from 'node:fs';import path from 'node:path';
           const req=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=req('@prisma/client');const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');const p=new PrismaClient({datasourceUrl:url.toString()});
           try{
-           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!=='56df467ab372b050744e32fecf0b98f7a6b22a83')throw Error('Unexpected backend revision');
+           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!=='0404da71e42807095878cb6c5d43bb4608665d1e')throw Error('Unexpected backend revision');
            const admin=await p.user.findFirst({where:{role:'admin'},select:{id:true,login:true,role:true}});if(!admin)throw Error('No admin');const{SignJWT}=await import(req.resolve('jose'));
            async function call(user,route,body){const token=await new SignJWT({id:user.id,email:user.login,role:user.role}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('2m').sign(new TextEncoder().encode(process.env.JWT_SECRET));const r=await fetch('https://kosmetichka-opt.ru'+route,{method:body?'POST':'GET',headers:{Cookie:'admin_token='+token,'X-Kosmetichka-Client':'team',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});return{status:r.status,data:await r.json()}}
+           if(!fs.readFileSync('app/api/team/orders/create/route.ts','utf8').includes('path: ["customerId"]'))throw Error('Persistent receipt is not customer-scoped');
            const list=await call(admin,'/api/team/customers?status=approved&page=1');if(list.status!==200||!list.data.customers.length)throw Error('Approved client selection failed');const customer=list.data.customers.find(c=>['retail','discount','wholesale','big_wholesale'].includes(c.priceType));if(!customer)throw Error('No priceable client');
            const empty=await call(admin,'/api/team/orders/create',{action:'preview',customerId:customer.id,items:[]});if(empty.status!==200||empty.data.customer.id!==customer.id||empty.data.quoteToken!==null)throw Error('Empty quote failed');
            const catalog=await call(admin,'/api/catalog/products?forCustomer='+customer.id+'&onlyStock=true&lite=1');if(catalog.status!==200||!catalog.data.products.length)throw Error('Scoped catalogue failed');
@@ -98,6 +99,6 @@ jobs:
            if(manager){const own=await call(manager,'/api/team/customers?status=approved&page=1');if(own.status!==200)throw Error('Manager clients failed');if(own.data.customers.length){const r=await call(manager,'/api/team/orders/create',{action:'preview',customerId:own.data.customers[0].id,items:[]});if(r.status!==200)throw Error('Manager own client preview failed');managerOwn=true;}const forbidden=await p.customer.findFirst({where:{isActive:true,isApproved:true,...(manager.oneCGroup==='Розничные клиенты'?{priceType:{in:['wholesale','big_wholesale']}}:{priceType:{in:['retail','discount']}})},select:{id:true}});if(forbidden){const r=await call(manager,'/api/team/orders/create',{action:'preview',customerId:forbidden.id,items:[]});if(r.status!==404)throw Error('Manager accessed another client');managerDenied=true;}}
            const guest=await fetch('https://kosmetichka-opt.ru/api/team/orders/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'preview',customerId:customer.id,items:[]})});if(guest.status!==401)throw Error('Guest accessed order creation');
            const guestCatalog=await fetch('https://kosmetichka-opt.ru/api/catalog/products?forCustomer='+customer.id);if(guestCatalog.status!==401)throw Error('Guest selected another client catalogue');
-           const report={at:new Date().toISOString(),source,approvedClientSelection:true,adminPreview:true,clientScopedCatalog:true,realProductQuote:{productId,lines:quote.lines.length,total:quote.total,tier:quote.tier},managerOwnPreview:managerOwn,managerOtherClientDenied:managerDenied,guestDenied:true,emptyCreateRejected:true,realOrdersCreated:0,realDatabaseWritesRequested:0};fs.writeFileSync('/tmp/kosmetichka-manager-create-order-verified.json',JSON.stringify(report),{mode:0o600});console.log('MANAGER_CREATE_ORDER_VERIFIED',JSON.stringify(report));
+           const report={at:new Date().toISOString(),source,approvedClientSelection:true,adminPreview:true,clientScopedCatalog:true,realProductQuote:{productId,lines:quote.lines.length,total:quote.total,tier:quote.tier},managerOwnPreview:managerOwn,managerOtherClientDenied:managerDenied,guestDenied:true,emptyCreateRejected:true,persistentReceiptCustomerScope:true,realOrdersCreated:0,realDatabaseWritesRequested:0};fs.writeFileSync('/tmp/kosmetichka-manager-create-order-verified.json',JSON.stringify(report),{mode:0o600});console.log('MANAGER_CREATE_ORDER_VERIFIED',JSON.stringify(report));
           }finally{await p.$disconnect()}
           MANAGER_ORDER_JS
