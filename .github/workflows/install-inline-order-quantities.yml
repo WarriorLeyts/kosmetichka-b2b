@@ -14,7 +14,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in WarriorLeyts/kosmetichka-app:48530402664; do
+          for target in WarriorLeyts/kosmetichka-app:48532134769; do
             for attempt in $(seq 1 120); do
               result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
               if [ "$result" = $'completed\tsuccess' ]; then break; fi
