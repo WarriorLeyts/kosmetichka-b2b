@@ -1,0 +1,92 @@
+name: Publish inline order quantities in Team
+on:
+  push:
+    branches: [ops/install-inline-order-quantities]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Wait for the exact Team web build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for target in WarriorLeyts/kosmetichka-app:48530402664; do
+            for attempt in $(seq 1 120); do
+              result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
+              if [ "$result" = $'completed\tsuccess' ]; then break; fi
+              case "$result" in completed*) echo "Required build failed"; exit 1 ;; esac
+              [ "$attempt" -lt 120 ] || exit 1
+              sleep 10
+            done
+          done
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Install only the Team admin website
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/inline-quantity-release/staff"
+          gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/inline-quantity-release"
+          cd "$RUNNER_TEMP/inline-quantity-release"
+          tar -xzf kosmetichka-team-web.tar.gz -C staff
+          test -s staff/index.html
+          python -c "import pathlib; assert any('inline-v2' in p.read_text() for p in pathlib.Path('staff/_expo/static/js/web').glob('*.js'))"
+          sha256sum kosmetichka-team-web.tar.gz
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'set -e; test ! -e ~/kosmetichka-team-web.inline-quantity-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.inline-quantity-stage'
+          export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ServerAliveInterval=30"
+          rsync -azc --timeout=120 staff/ "${USER:-root}@$HOST:kosmetichka-team-web.inline-quantity-stage/"
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'INSTALL_TEAM'
+          stage="$HOME/kosmetichka-team-web.inline-quantity-stage"
+          test -s "$stage/index.html"
+          find "$stage" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.json' -o -name '*.svg' -o -name '*.ttf' \) -size +1k -print0 | while IFS= read -r -d '' item; do brotli -q 6 -k -f "$item"; gzip -9 -k -f "$item"; done
+          chmod -R a+rX "$stage"
+          backup="$HOME/kosmetichka-team-web.before-inline-quantity-$(date +%s)"
+          mv "$HOME/kosmetichka-team-web" "$backup"
+          if ! mv "$stage" "$HOME/kosmetichka-team-web"; then mv "$backup" "$HOME/kosmetichka-team-web"; exit 1; fi
+          echo 'TEAM_INLINE_QUANTITIES_INSTALLED'
+          python3 - <<'CHECK_DISK'
+          import os,re,gzip,json
+          root=os.path.expanduser('~/kosmetichka-team-web')
+          for name in ['index.html','index.html.gz','index.html.br']:
+            p=os.path.join(root,name)
+            if not os.path.exists(p):continue
+            b=open(p,'rb').read()
+            if name.endswith('.gz'):b=gzip.decompress(b)
+            if name.endswith('.br'):continue
+            print('TEAM_DISK_INDEX',name,re.findall(rb'entry-[a-f0-9]+\.js',b)[0].decode())
+          CHECK_DISK
+          nginx -t
+          systemctl reload nginx
+          echo 'TEAM_NGINX_RELOADED'
+          INSTALL_TEAM
+      - name: Verify the publicly served admin bundle
+        run: |
+          python3 - <<'VERIFY_WEB'
+          import urllib.request,re,json,hashlib,time
+          base='https://kosmetichka-opt.ru'
+          def fetch(path):
+            req=urllib.request.Request(base+path,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'})
+            return urllib.request.urlopen(req,timeout=45).read()
+          page=fetch('/admin/?verify=inline-quantity-'+str(int(time.time())))
+          src=re.search(rb'<script[^>]+src="([^"]*entry-[a-f0-9]+\.js)"',page).group(1).decode()
+          code=fetch(src)
+          for marker in ['inline-v2','/api/team/orders/create','forCustomer']:
+            assert marker.encode() in code, 'Wrong admin bundle: '+marker
+          print('INLINE_QUANTITIES_WEB_VERIFIED',json.dumps({'bundle':src,'sha256':hashlib.sha256(code).hexdigest(),'inlineQuantityCards':True}))
+          VERIFY_WEB
