@@ -14,7 +14,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in WarriorLeyts/kosmetichka-b2b:48507407478 WarriorLeyts/kosmetichka-app:48506177802; do
+          for target in WarriorLeyts/kosmetichka-b2b:48509931005 WarriorLeyts/kosmetichka-app:48506177802; do
             for attempt in $(seq 1 120); do
               result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
               if [ "$result" = $'completed\tsuccess' ]; then break; fi
@@ -34,48 +34,7 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Install only the Team admin website
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          PORT: ${{ secrets.DEPLOY_PORT }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/wholesale-release/staff"
-          gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/wholesale-release"
-          cd "$RUNNER_TEMP/wholesale-release"
-          tar -xzf kosmetichka-team-web.tar.gz -C staff
-          test -s staff/index.html
-          python -c "import pathlib; assert any('/api/team/orders/create' in p.read_text() for p in pathlib.Path('staff/_expo/static/js/web').glob('*.js'))"
-          sha256sum kosmetichka-team-web.tar.gz
-          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'set -e; test ! -e ~/kosmetichka-team-web.manager-create-order-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.manager-create-order-stage'
-          export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ServerAliveInterval=30"
-          rsync -azc --timeout=120 staff/ "${USER:-root}@$HOST:kosmetichka-team-web.manager-create-order-stage/"
-          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'INSTALL_TEAM'
-          stage="$HOME/kosmetichka-team-web.manager-create-order-stage"
-          test -s "$stage/index.html"
-          find "$stage" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.json' -o -name '*.svg' -o -name '*.ttf' \) -size +1k -print0 | while IFS= read -r -d '' item; do brotli -q 6 -k -f "$item"; gzip -9 -k -f "$item"; done
-          chmod -R a+rX "$stage"
-          backup="$HOME/kosmetichka-team-web.before-manager-create-order-$(date +%s)"
-          mv "$HOME/kosmetichka-team-web" "$backup"
-          mv "$stage" "$HOME/kosmetichka-team-web"
-          echo 'TEAM_MANAGER_CREATE_ORDER_INSTALLED'
-          python3 - <<'CHECK_DISK'
-          import os,re,gzip,json
-          root=os.path.expanduser('~/kosmetichka-team-web')
-          for name in ['index.html','index.html.gz','index.html.br']:
-            p=os.path.join(root,name)
-            if not os.path.exists(p):continue
-            b=open(p,'rb').read()
-            if name.endswith('.gz'):b=gzip.decompress(b)
-            if name.endswith('.br'):continue
-            print('TEAM_DISK_INDEX',name,re.findall(rb'entry-[a-f0-9]+\.js',b)[0].decode())
-          CHECK_DISK
-          nginx -t
-          systemctl reload nginx
-          echo 'TEAM_NGINX_RELOADED'
-          INSTALL_TEAM
-      - name: Verify live API and cohort against the database
+      - name: Verify quotes and real SQL creation path with order writes stubbed
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
@@ -85,7 +44,7 @@ jobs:
           import {createRequire} from 'node:module';import {execFileSync} from 'node:child_process';import fs from 'node:fs';import path from 'node:path';
           const req=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=req('@prisma/client');const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');const p=new PrismaClient({datasourceUrl:url.toString()});
           try{
-           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!=='0404da71e42807095878cb6c5d43bb4608665d1e')throw Error('Unexpected backend revision');
+           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!=='02e6dc7bcb54c082e622cb82ae87187b018eea29')throw Error('Unexpected backend revision');
            const admin=await p.user.findFirst({where:{role:'admin'},select:{id:true,login:true,role:true}});if(!admin)throw Error('No admin');const{SignJWT}=await import(req.resolve('jose'));
            async function call(user,route,body){const token=await new SignJWT({id:user.id,email:user.login,role:user.role}).setProtectedHeader({alg:'HS256'}).setIssuedAt().setExpirationTime('2m').sign(new TextEncoder().encode(process.env.JWT_SECRET));const r=await fetch('https://kosmetichka-opt.ru'+route,{method:body?'POST':'GET',headers:{Cookie:'admin_token='+token,'X-Kosmetichka-Client':'team',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});return{status:r.status,data:await r.json()}}
            if(!fs.readFileSync('app/api/team/orders/create/route.ts','utf8').includes('path: ["customerId"]'))throw Error('Persistent receipt is not customer-scoped');
@@ -99,8 +58,16 @@ jobs:
            if(manager){const own=await call(manager,'/api/team/customers?status=approved&page=1');if(own.status!==200)throw Error('Manager clients failed');if(own.data.customers.length){const r=await call(manager,'/api/team/orders/create',{action:'preview',customerId:own.data.customers[0].id,items:[]});if(r.status!==200)throw Error('Manager own client preview failed');managerOwn=true;}const forbidden=await p.customer.findFirst({where:{isActive:true,isApproved:true,...(manager.oneCGroup==='Розничные клиенты'?{priceType:{in:['wholesale','big_wholesale']}}:{priceType:{in:['retail','discount']}})},select:{id:true}});if(forbidden){const r=await call(manager,'/api/team/orders/create',{action:'preview',customerId:forbidden.id,items:[]});if(r.status!==404)throw Error('Manager accessed another client');managerDenied=true;}}
            const guest=await fetch('https://kosmetichka-opt.ru/api/team/orders/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'preview',customerId:customer.id,items:[]})});if(guest.status!==401)throw Error('Guest accessed order creation');
            const guestCatalog=await fetch('https://kosmetichka-opt.ru/api/catalog/products?forCustomer='+customer.id);if(guestCatalog.status!==401)throw Error('Guest selected another client catalogue');
-           let lockProbe='ok';try{await p.$transaction(async tx=>{await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${'staff-create-readonly-verification'}))`;});}catch(e){lockProbe={name:e.name,message:String(e.message).slice(-600)};}
-           const receiptProbe=await p.adminAuditLog.findFirst({where:{action:'order.create.staff',userId:admin.id,AND:[{after:{path:['requestId'],equals:'readonly-verification-no-order'}},{after:{path:['customerId'],equals:customer.id}}]},select:{id:true}});
-           const report={lockProbe,receiptFilterProbe:receiptProbe===null,at:new Date().toISOString(),source,approvedClientSelection:true,adminPreview:true,clientScopedCatalog:true,realProductQuote:{productId,lines:quote.lines.length,total:quote.total,tier:quote.tier},managerOwnPreview:managerOwn,managerOtherClientDenied:managerDenied,guestDenied:true,emptyCreateRejected:true,persistentReceiptCustomerScope:true,realOrdersCreated:0,realDatabaseWritesRequested:0};fs.writeFileSync('/tmp/kosmetichka-manager-create-order-verified.json',JSON.stringify(report),{mode:0o600});console.log('MANAGER_CREATE_ORDER_VERIFIED',JSON.stringify(report));
+           const vm=await import('node:vm');const ts=req('typescript');const handlerSource=fs.readFileSync('app/api/team/orders/create/route.ts','utf8');
+           const writes={order:0,audit:0};let savedOrder=null;
+           const simulationDb={customer:p.customer,user:p.user,adminAuditLog:{findFirst:p.adminAuditLog.findFirst.bind(p.adminAuditLog)},$transaction:async work=>p.$transaction(async tx=>work({customer:tx.customer,$queryRaw:tx.$queryRaw.bind(tx),order:{create:async({data})=>{writes.order++;savedOrder=data;return{id:900000001}}},adminAuditLog:{findFirst:tx.adminAuditLog.findFirst.bind(tx.adminAuditLog),create:async()=>{writes.audit++;return{id:0}}}}))};
+           const dependencies={crypto:req('crypto'),'next/server':{NextResponse:{json:(data,options)=>Response.json(data,options)}},'@/lib/prisma':{prisma:simulationDb},'../../_auth':{ADMIN_MANAGER:['admin','manager'],requireStaff:async()=>({ok:true,session:{id:admin.id,role:admin.role}})},'@/lib/staffScope':{staffSeesCustomer:async(_actor,id)=>id===customer.id},'@/lib/orderPricing':{MAX_LINE_QTY:9999,priceOrder:async()=>({lines:quote.lines,tier:quote.tier,pricing:{total:quote.total,subtotal:quote.subtotal??quote.total,discount:quote.discount??0,discounts:quote.lines.map(x=>x.discount??0)},campaign:{},cardOffer:{qualifyingSubtotal:quote.total}})},'@/lib/siteMode':{pricingCustomer:c=>c},'@/lib/pricing':{minOrderFor:()=>0},'@/lib/delivery':{orderDelivery:()=>({deliveryType:'delivery',deliveryAddress:null})},'@/lib/decemberDraw':{decemberDrawParticipation:()=>null},'@/lib/idempotency':{requestIdOf:b=>b?.requestId??null},'@/lib/realtime':{orderChanged:()=>{}},'@/lib/staffNotify':{notifyStaffLater:()=>{}}};
+           const module={exports:{}};vm.runInNewContext(ts.transpileModule(handlerSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:name=>{if(!(name in dependencies))throw Error('Unexpected verification dependency '+name);return dependencies[name]},Request,Response,Date,Error,console:{error:()=>{}}});
+           const simulatedBody={customerId:customer.id,items:[{id:productId,quantity:quote.lines.reduce((sum,line)=>sum+line.quantity,0)}]};
+           const request=b=>new Request('https://verification.invalid/api/team/orders/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+           const q=await module.exports.POST(request({...simulatedBody,action:'preview'}));if(q.status!==200)throw Error('Deployed source quote simulation failed');const qData=await q.json();
+           const created=await module.exports.POST(request({...simulatedBody,action:'create',quoteToken:qData.quoteToken,requestId:'readonly-sql-'+Date.now()}));if(created.status!==201||writes.order!==1||writes.audit!==1||savedOrder.customerId!==customer.id||savedOrder.pickerId!==admin.id||savedOrder.status!=='assembly')throw Error('Deployed creation source failed against PostgreSQL: HTTP '+created.status);
+           const creationSimulation={status:created.status,realPostgresLockAndReceiptReads:true,orderWritesStubbed:writes.order,auditWritesStubbed:writes.audit,realDatabaseWrites:0};
+           const report={creationSimulation,at:new Date().toISOString(),source,approvedClientSelection:true,adminPreview:true,clientScopedCatalog:true,realProductQuote:{productId,lines:quote.lines.length,total:quote.total,tier:quote.tier},managerOwnPreview:managerOwn,managerOtherClientDenied:managerDenied,guestDenied:true,emptyCreateRejected:true,persistentReceiptCustomerScope:true,realOrdersCreated:0,realDatabaseWritesRequested:0};fs.writeFileSync('/tmp/kosmetichka-manager-create-order-verified.json',JSON.stringify(report),{mode:0o600});console.log('MANAGER_CREATE_ORDER_VERIFIED',JSON.stringify(report));
           }finally{await p.$disconnect()}
           MANAGER_ORDER_JS
