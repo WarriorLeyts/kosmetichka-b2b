@@ -14,7 +14,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in WarriorLeyts/kosmetichka-app:48532134769; do
+          for target in WarriorLeyts/kosmetichka-app:48535385500; do
             for attempt in $(seq 1 120); do
               result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
               if [ "$result" = $'completed\tsuccess' ]; then break; fi
@@ -46,7 +46,7 @@ jobs:
           cd "$RUNNER_TEMP/inline-quantity-release"
           tar -xzf kosmetichka-team-web.tar.gz -C staff
           test -s staff/index.html
-          python -c "import pathlib; assert any('inline-v2' in p.read_text() for p in pathlib.Path('staff/_expo/static/js/web').glob('*.js'))"
+          python -c "import pathlib; assert any('order-item-image-' in p.read_text() for p in pathlib.Path('staff/_expo/static/js/web').glob('*.js'))"
           sha256sum kosmetichka-team-web.tar.gz
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'set -e; test ! -e ~/kosmetichka-team-web.inline-quantity-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.inline-quantity-stage'
           export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ServerAliveInterval=30"
@@ -86,7 +86,7 @@ jobs:
           page=fetch('/admin/?verify=inline-quantity-'+str(int(time.time())))
           src=re.search(rb'<script[^>]+src="([^"]*entry-[a-f0-9]+\.js)"',page).group(1).decode()
           code=fetch(src)
-          for marker in ['inline-v2','/api/team/orders/create','forCustomer']:
+          for marker in ['inline-v2','order-item-image-','order-picker-footer','/api/team/orders/create','forCustomer']:
             assert marker.encode() in code, 'Wrong admin bundle: '+marker
           print('INLINE_QUANTITIES_WEB_VERIFIED',json.dumps({'bundle':src,'sha256':hashlib.sha256(code).hexdigest(),'inlineQuantityCards':True}))
           VERIFY_WEB
