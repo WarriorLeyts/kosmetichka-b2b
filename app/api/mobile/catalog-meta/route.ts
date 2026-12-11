@@ -18,7 +18,7 @@ import { getCatalogMetaMemo, setCatalogMetaMemo } from "@/lib/catalogMetaCache";
 export async function GET(request: Request) {
   const { staff: payload, customer } = await catalogViewer(request, await cookies());
   const staff = ["admin", "manager"].includes(String(payload?.role ?? ""));
-  const granted = await angiopharmGranted(customer?.id ? Number(customer.id) : null);
+  const granted = staff || await angiopharmGranted(customer?.id ? Number(customer.id) : null);
   const hidden = await hiddenBrandIds();
   const visibility = brandVisibilityWhere(granted ? hidden.filter(id => id !== ANGIOPHARM_ID) : hidden) as Prisma.ProductWhereInput;
   const viewerScope = customer ? `${customer.id}:${granted ? "angiopharm" : "standard"}` : staff ? `staff:${payload?.id}` : "guest";
