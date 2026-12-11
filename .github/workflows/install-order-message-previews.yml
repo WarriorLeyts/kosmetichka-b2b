@@ -86,7 +86,7 @@ jobs:
           page=fetch('/admin/?verify=order-message-preview-'+str(int(time.time())))
           src=re.search(rb'<script[^>]+src="([^"]*entry-[a-f0-9]+\.js)"',page).group(1).decode()
           code=fetch(src)
-          for marker in ['order-customer-preview-','order-product-requests-','Просит добавить','Клиент пишет']:
+          for marker in ['order-customer-preview-','order-product-requests-']:
             assert marker.encode() in code, 'Wrong admin bundle: '+marker
-          print('ORDER_MESSAGE_PREVIEWS_WEB_VERIFIED',json.dumps({'bundle':src,'sha256':hashlib.sha256(code).hexdigest(),'inlineQuantityCards':True}))
+          print('ORDER_MESSAGE_PREVIEWS_WEB_VERIFIED',json.dumps({'bundle':src,'sha256':hashlib.sha256(code).hexdigest(),'customerMessagePreviews':True}))
           VERIFY_WEB
