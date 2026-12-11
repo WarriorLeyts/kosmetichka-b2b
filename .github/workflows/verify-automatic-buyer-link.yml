@@ -10,6 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Wait for the exact application deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 120); do
+            result=$(gh run view 48732381187 -R WarriorLeyts/kosmetichka-b2b --json status,conclusion --jq '[.status,.conclusion]|@tsv')
+            if [ "$result" = $'completed\tsuccess' ]; then break; fi
+            case "$result" in completed*) echo 'Required deploy failed'; exit 1 ;; esac
+            [ "$attempt" -lt 120 ] || exit 1
+            sleep 10
+          done
       - name: SSH key
         env:
           KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -21,25 +32,37 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Read actual buyer and supplier roles without data changes
+      - name: Verify deployed buyer lookup and creation with all writes stubbed
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'VERIFY_BUYER'
-          import {createRequire} from 'node:module';import path from 'node:path';import fs from 'node:fs';import {execFileSync} from 'node:child_process';
-          const require=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=require('@prisma/client');const u=new URL(process.env.DATABASE_URL);u.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:u.toString()});
+          import {createRequire} from 'node:module';import path from 'node:path';import fs from 'node:fs';import {execFileSync} from 'node:child_process';import vm from 'node:vm';
+          const require=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient,Prisma}=require('@prisma/client');const u=new URL(process.env.DATABASE_URL);u.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:u.toString()});
           try{
-           const c=await db.customer.findUnique({where:{id:835},select:{phone:true,oneCId:true,manager:true}});if(!c?.phone||!c.oneCId)throw Error('Previously repaired identity is unavailable');
-           const {phoneCounterpartyRefs}=await import(path.join(process.cwd(),'scripts/onec-orders.js'));
-           const {odataGet}=await import(path.join(process.cwd(),'scripts/onec-odata.js'));
-           const refs=await phoneCounterpartyRefs(c.phone);
-           const rows=await odataGet('Catalog_Контрагенты',{$select:'Ref_Key,Покупатель,DeletionMark,IsFolder,Parent_Key',$filter:refs.map(id=>`Ref_Key eq guid'${id}'`).join(' or ')});
-           const buyers=rows.filter(r=>r.Покупатель===true&&!r.DeletionMark&&!r.IsFolder);
-           const imported=await db.oneCCustomer.findMany({where:{OR:[{phone:c.phone},{phones:{has:c.phone}}]},select:{oneCId:true,manager:true}});
-           const report={readOnly:true,source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),phoneMatches:rows.length,buyerMatches:buyers.length,supplierOnlyMatches:rows.filter(r=>r.Покупатель===false).length,expectedBuyerSelected:buyers.length===1&&buyers[0].Ref_Key===c.oneCId,importedBuyerMatches:imported.length,importedMatchesSavedBuyer:imported.length===1&&imported[0].oneCId===c.oneCId};
-           fs.writeFileSync('/tmp/kosmetichka-auto-buyer-preflight.json',JSON.stringify(report),{mode:0o600});console.log('AUTO_BUYER_PREFLIGHT',JSON.stringify(report));
-           if(!report.expectedBuyerSelected||!report.importedMatchesSavedBuyer)throw Error('Actual buyer/supplier roles do not match the regression fixture');
+           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!=='1921ee232ce96ecaf2a5c6924a70d0f1a5a13193')throw Error('Unexpected deployed source');
+           const c=await db.customer.findUnique({where:{id:835},select:{phone:true,oneCId:true,manager:true,phoneUnverified:true}});if(!c?.phone||!c.oneCId)throw Error('Previously repaired reference is unavailable');
+           const {phoneCounterpartyRefs,findPhoneCounterparty,isGuid}=await import(path.join(process.cwd(),'scripts/onec-orders.js'));
+           const all=await phoneCounterpartyRefs(c.phone),buyers=await phoneCounterpartyRefs(c.phone,process.env,{buyersOnly:true}),chosen=await findPhoneCounterparty(c.phone);
+           if(all.length<2||buyers.length!==1||chosen!==c.oneCId||buyers[0]!==c.oneCId)throw Error('Buyer/supplier collision is not resolved by deployed code');
+           const {readGroupRegistry}=await import(path.join(process.cwd(),'scripts/onec-manager-renames.js')),{canonicalGroupName}=await import(path.join(process.cwd(),'scripts/onec-groups.js'));
+           const ts=require('typescript');
+           function loadTs(file,dependencies){const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:name=>{if(!(name in dependencies))throw Error('Unexpected dependency '+name);return dependencies[name]},Request,Response,Buffer,URL,Date,Error,console:{error:()=>{}}});return module.exports;}
+           let created=null,audited=null,role='admin';const counts={customerWritesStubbed:0,auditWritesStubbed:0,productionWrites:0};
+           const tx={customer:{findFirst:async()=>null,create:async({data})=>{counts.customerWritesStubbed++;created=data;return{id:0,phone:data.phone,email:data.email,isApproved:data.isApproved,priceType:data.priceType}}},oneCCustomer:db.oneCCustomer,cmsSetting:db.cmsSetting,adminAuditLog:{create:async({data})=>{counts.auditWritesStubbed++;audited=data;return{id:0}}}};
+           const simulated={$transaction:async(work,options)=>{if(options?.isolationLevel!==Prisma.TransactionIsolationLevel.Serializable)throw Error('Unexpected transaction policy');return work(tx)}};
+           const {uniqueOneCCustomer}=loadTs('lib/oneCCustomerMatch.ts',{'@/lib/prisma':{prisma:simulated}});
+           const phone=loadTs('lib/phone.ts',{});
+           const route=loadTs('app/api/admin/customers/route.ts',{'next/server':{NextResponse:{json:(data,options)=>Response.json(data,options)}},'@prisma/client':{Prisma},'bcryptjs':{default:{hash:async()=>'<verification-only>'}},'@/lib/prisma':{prisma:simulated},'@/lib/auth':{requireAdmin:async()=>role?{id:0,email:'verification',role}:null},'@/lib/phone':phone,'@/lib/oneCCustomerMatch':{uniqueOneCCustomer},'@/scripts/onec-manager-renames.js':{readGroupRegistry},'@/scripts/onec-groups.js':{canonicalGroupName},'@/scripts/onec-orders.js':{isGuid}});
+           const body={name:'Проверка автоматической привязки',phone:c.phone,address:'Проверка, улица 1',password:'verification-only',priceType:'wholesale',isApproved:false};
+           const request=()=>new Request('https://verification.invalid/api/admin/customers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+           const response=await route.POST(request());if(response.status!==201||created.oneCId!==c.oneCId||created.manager!==c.manager||created.phoneUnverified!==true||created.priceType!=='wholesale'||created.wholesaleAccess!=='wholesale'||created.isApproved!==false||created.managerAcquisitionEligible!==false||created.loyaltyCard!==undefined||audited.after.oneCLinkSource!=='imported_buyer_phone')throw Error('Admin-created customer does not retain the expected buyer link and access');
+           role='manager';if((await route.POST(request())).status!==403)throw Error('Manager bypassed admin-only creation');role=null;if((await route.POST(request())).status!==401)throw Error('Guest bypassed creation authentication');
+           if(counts.customerWritesStubbed!==1||counts.auditWritesStubbed!==1)throw Error('Unexpected simulated write count');
+           const guest=await fetch('https://kosmetichka-opt.ru/api/admin/customers',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(30000)});if(guest.status!==401)throw Error('Published route lacks authentication');
+           const report={at:new Date().toISOString(),source,phoneMatches:all.length,buyerMatches:buyers.length,resolvesExpectedBuyer:true,adminCreationSimulation:{status:response.status,realImportedBuyerAndRegistryReads:true,existingBuyerLinked:true,registeredManagerLinked:true,phoneOwnershipUnchanged:true,loyaltyCardNotGranted:true,priceAndApprovalPreserved:true,newAcquisitionNotCounted:true,audited:true,...counts},managerDenied:true,guestDenied:true,publishedGuestDenied:true,realCustomersCreated:0,realOrdersCreated:0,oneCWrites:0};
+           fs.writeFileSync('/tmp/kosmetichka-auto-buyer-verified.json',JSON.stringify(report),{mode:0o600});console.log('AUTO_BUYER_VERIFIED',JSON.stringify(report));
           }finally{await db.$disconnect()}
           VERIFY_BUYER
