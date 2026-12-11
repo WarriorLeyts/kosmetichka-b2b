@@ -106,12 +106,28 @@ async function assignUnlocked(customer, group, env, folderRef) {
   const phone = phone8(customer.phone);
   let ref = await findCounterparty(customer.oneCId, phone, env);
   if (customer.oneCId && ref?.toLowerCase() !== customer.oneCId.toLowerCase()) throw new Error("Указанный контрагент 1С не найден. Проверьте код 1С перед назначением менеджера.");
+  let matchedInFolder = false;
+  if (!ref && !customer.oneCId && phone) {
+    // Choosing a manager supplies explicit context: a buyer already in that folder wins over
+    // another buyer with the same phone elsewhere (for example, an employee account).
+    const candidates = (await phoneCounterpartyRefs(phone, env, { buyersOnly: true })).filter(isGuid);
+    if (candidates.length) {
+      const rows = await odataGet(CP, {
+        $select: "Ref_Key,Parent_Key,Покупатель,DeletionMark,IsFolder",
+        $filter: `Parent_Key eq guid'${parentRef}' and Покупатель eq true and DeletionMark eq false and IsFolder eq false and (${candidates.map(id => `Ref_Key eq guid'${id}'`).join(" or ")})`,
+      }, env);
+      const inFolder = [...new Set(rows.filter(r => candidates.includes(r.Ref_Key) && r.Parent_Key === parentRef && r.Покупатель === true && !r.DeletionMark && !r.IsFolder).map(r => r.Ref_Key))];
+      if (inFolder.length > 1) throw new Error("В выбранной папке менеджера несколько покупателей с этим телефоном. Выберите нужный код 1С вручную.");
+      if (inFolder.length === 1) { ref = inFolder[0]; matchedInFolder = true; }
+    }
+  }
   let created = false;
   let moved = false;
   if (ref) {
     await ensureCounterpartyAccounts(ref, env);
     const cur = await odataGet(`${CP}(guid'${ref}')`, { $select: "Ref_Key,Parent_Key" }, env);
     if (cur.Parent_Key !== parentRef) {
+      if (matchedInFolder) throw new Error("Папка найденного покупателя изменилась во время назначения. Повторите выбор менеджера.");
       await odataPatch(CP, ref, { Parent_Key: parentRef }, env);
       moved = true;
     }
