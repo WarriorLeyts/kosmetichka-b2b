@@ -1,0 +1,59 @@
+name: Link the verified buyer in the selected manager folder
+on:
+  push:
+    branches: [ops/anna-buyer-link]
+permissions:
+  contents: read
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Save the verified existing buyer link without changing the order status
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'LINK_BUYER'
+          import {createRequire} from 'node:module';import fs from 'node:fs';import path from 'node:path';import {createHash} from 'node:crypto';
+          const require=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=require('@prisma/client');const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:url.toString()});
+          const customerId=426,orderId=459,expected='c02e5a18-b04c-11ee-9a49-f4b5203bf9a5',folderRef='f9645981-5f8f-11ef-a0b5-f4b5203bf9a5',phoneHash='35683a0489211d34aa2f6786c1c7152f';
+          try{
+           const c=await db.customer.findUnique({where:{id:customerId}});if(!c?.phone||createHash('md5').update(c.phone).digest('hex')!==phoneHash)throw Error('Reported customer changed');
+           const {phoneCounterpartyRefs}=await import(path.join(process.cwd(),'scripts/onec-orders.js')),{odataGet}=await import(path.join(process.cwd(),'scripts/onec-odata.js')),{phonesFromCounterparty}=await import(path.join(process.cwd(),'scripts/onec-phones.js')),{readGroupRegistry}=await import(path.join(process.cwd(),'scripts/onec-manager-renames.js'));
+           const registry=await readGroupRegistry(db),registered=registry.folders.find(f=>f.ref===folderRef);if(!registered)throw Error('Manager folder is not registered');
+           const folder=await odataGet(`Catalog_Контрагенты(guid'${folderRef}')`,{$select:'Ref_Key,Description,DeletionMark,IsFolder'});if(folder.DeletionMark||!folder.IsFolder||String(folder.Description).trim()!==registered.name)throw Error('Registered manager identity changed');
+           const refs=await phoneCounterpartyRefs(c.phone,process.env,{buyersOnly:true});
+           const matches=await odataGet('Catalog_Контрагенты',{$select:'Ref_Key,Parent_Key,Покупатель,DeletionMark,IsFolder',$filter:`Parent_Key eq guid'${folderRef}' and Покупатель eq true and DeletionMark eq false and IsFolder eq false and (${refs.map(id=>`Ref_Key eq guid'${id}'`).join(' or ')})`});
+           if(matches.length!==1||matches[0].Ref_Key!==expected||matches[0].Parent_Key!==folderRef)throw Error('Selected manager folder no longer has one matching buyer');
+           const buyer=await odataGet(`Catalog_Контрагенты(guid'${expected}')`,{$select:'Ref_Key,Description,Parent_Key,Покупатель,DeletionMark,IsFolder,НомерТелефонаДляПоиска,НаименованиеПолное,КонтактнаяИнформация'});
+           const phones=phonesFromCounterparty(buyer);if(!buyer.Покупатель||buyer.DeletionMark||buyer.IsFolder||buyer.Parent_Key!==folderRef||!phones.includes(c.phone))throw Error('Buyer identity no longer matches');
+           const orderBefore=await db.order.findUnique({where:{id:orderId},select:{id:true,customerId:true,status:true,pickerId:true}});if(orderBefore?.customerId!==customerId)throw Error('Reported order customer changed');
+           const result=await db.$transaction(async tx=>{
+            await tx.$queryRaw`SELECT "id" FROM "Customer" WHERE "id"=${customerId} FOR UPDATE`;
+            const current=await tx.customer.findUnique({where:{id:customerId}});
+            if(current.phone!==c.phone||current.oneCId&&current.oneCId!==expected||current.manager&&current.manager!==registered.name)throw Error('Another link was assigned; refusing to overwrite');
+            const before={oneCId:current.oneCId,manager:current.manager,managerAcquisitionEligible:current.managerAcquisitionEligible};
+            const changed=current.oneCId!==expected||current.manager!==registered.name;
+            const cached=await tx.oneCCustomer.findUnique({where:{oneCId:expected}});
+            await tx.oneCCustomer.upsert({where:{oneCId:expected},create:{oneCId:expected,name:String(buyer.Description).trim(),phone:c.phone,phones,manager:registered.name,priceType:current.priceType},update:{phone:c.phone,phones,manager:registered.name}});
+            const after=changed?await tx.customer.update({where:{id:customerId},data:{oneCId:expected,manager:registered.name,managerAcquisitionEligible:false},select:{id:true,oneCId:true,manager:true,priceType:true,phoneUnverified:true}}):{id:current.id,oneCId:current.oneCId,manager:current.manager,priceType:current.priceType,phoneUnverified:current.phoneUnverified};
+            if(changed)await tx.adminAuditLog.create({data:{userId:null,userName:'Codex — по запросу владельца',action:'update',entity:'customer',entityId:String(customerId),summary:'Привязан существующий покупатель из выбранной папки менеджера; другая карточка с этим телефоном находится в папке сотрудников',before,after:{oneCId:expected,manager:registered.name,oneCLinkSource:'selected_manager_folder',managerAcquisitionEligible:false}}});
+            return{changed,cacheRefreshed:true,cacheExisted:!!cached,customer:after};
+           });
+           const orderAfter=await db.order.findUnique({where:{id:orderId},select:{id:true,status:true,pickerId:true,oneCNumber:true,oneCStockNumber:true}});
+           const report={at:new Date().toISOString(),...result,orderBefore:{id:orderBefore.id,status:orderBefore.status,pickerId:orderBefore.pickerId},orderAfter,orderStatusWritePerformed:false,oneCWrites:0,newCounterpartiesCreated:0};fs.writeFileSync('/tmp/kosmetichka-anna-linked.json',JSON.stringify(report),{mode:0o600});console.log('ANNA_LINKED',JSON.stringify(report));
+          }finally{await db.$disconnect()}
+          LINK_BUYER
