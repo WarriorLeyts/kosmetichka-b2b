@@ -1,0 +1,45 @@
+name: Verify automatic buyer linking
+on:
+  push:
+    branches: [ops/verify-automatic-buyer-link]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Read actual buyer and supplier roles without data changes
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'VERIFY_BUYER'
+          import {createRequire} from 'node:module';import path from 'node:path';import fs from 'node:fs';import {execFileSync} from 'node:child_process';
+          const require=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=require('@prisma/client');const u=new URL(process.env.DATABASE_URL);u.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:u.toString()});
+          try{
+           const c=await db.customer.findUnique({where:{id:835},select:{phone:true,oneCId:true,manager:true}});if(!c?.phone||!c.oneCId)throw Error('Previously repaired identity is unavailable');
+           const {phoneCounterpartyRefs}=await import(path.join(process.cwd(),'scripts/onec-orders.js'));
+           const {odataGet}=await import(path.join(process.cwd(),'scripts/onec-odata.js'));
+           const refs=await phoneCounterpartyRefs(c.phone);
+           const rows=await odataGet('Catalog_Контрагенты',{$select:'Ref_Key,Покупатель,DeletionMark,IsFolder,Parent_Key',$filter:refs.map(id=>`Ref_Key eq guid'${id}'`).join(' or ')});
+           const buyers=rows.filter(r=>r.Покупатель===true&&!r.DeletionMark&&!r.IsFolder);
+           const imported=await db.oneCCustomer.findMany({where:{OR:[{phone:c.phone},{phones:{has:c.phone}}]},select:{oneCId:true,manager:true}});
+           const report={readOnly:true,source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),phoneMatches:rows.length,buyerMatches:buyers.length,supplierOnlyMatches:rows.filter(r=>r.Покупатель===false).length,expectedBuyerSelected:buyers.length===1&&buyers[0].Ref_Key===c.oneCId,importedBuyerMatches:imported.length,importedMatchesSavedBuyer:imported.length===1&&imported[0].oneCId===c.oneCId};
+           fs.writeFileSync('/tmp/kosmetichka-auto-buyer-preflight.json',JSON.stringify(report),{mode:0o600});console.log('AUTO_BUYER_PREFLIGHT',JSON.stringify(report));
+           if(!report.expectedBuyerSelected||!report.importedMatchesSavedBuyer)throw Error('Actual buyer/supplier roles do not match the regression fixture');
+          }finally{await db.$disconnect()}
+          VERIFY_BUYER
