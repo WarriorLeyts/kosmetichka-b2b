@@ -31,8 +31,10 @@ export async function customerHiddenBrandIds(customerId?: number | null): Promis
   const ids = await hiddenBrandIds();
   return ids.includes(ANGIOPHARM_ID) && await angiopharmGranted(customerId) ? ids.filter(id => id !== ANGIOPHARM_ID) : ids;
 }
-export async function visibleBrandsWhere(customerId?: number | null): Promise<Prisma.ProductWhereInput> {
-  return brandVisibilityWhere(await customerHiddenBrandIds(customerId)) as Prisma.ProductWhereInput;
+/** staff is supplied only by verified server-side catalog sessions, never a request flag. */
+export async function visibleBrandsWhere(customerId?: number | null, staff = false): Promise<Prisma.ProductWhereInput> {
+  const hidden = staff ? (await hiddenBrandIds()).filter(id => id !== ANGIOPHARM_ID) : await customerHiddenBrandIds(customerId);
+  return brandVisibilityWhere(hidden) as Prisma.ProductWhereInput;
 }
 export async function brandProductExcluded(product: { name: string; brandGuid: string | null; brand?: { name: string } | null }, customerId?: number | null): Promise<boolean> {
   return productExcluded(product, await customerHiddenBrandIds(customerId));

@@ -62,7 +62,7 @@ export async function GET(
     ? (await prisma.customer.findUnique({ where: { id: Number(customer.id) }, select: { priceType: true } }))?.priceType ?? null
     : null;
   // «Новинка» / «Снова в наличии» (lib/arrivals.ts) — as on the catalog card
-  const flatWithLabels = withArrivalLabel(withFlatPrices(product, await getCampaign(), priceType === "franchise" || !!staff), await arrivalLabels(isWholesaleType(priceType), customer?.id ? Number(customer.id) : null));
+  const flatWithLabels = withArrivalLabel(withFlatPrices(product, await getCampaign(), priceType === "franchise" || !!staff), await arrivalLabels(isWholesaleType(priceType), customer?.id ? Number(customer.id) : null, photoStaff));
   const flat = { ...flatWithLabels, ...(ownOrder ? { orderOnly: true, orderId: ownOrder.id } : {}) };
   if (signedIn) {
     // a wholesale customer sees what he may order: the shop minus its 12 + the warehouse

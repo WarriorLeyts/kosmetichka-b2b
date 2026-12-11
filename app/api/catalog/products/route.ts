@@ -194,8 +194,8 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
     .filter((s) => s.length >= 2)
     .slice(0, 20);
   const collection = searchParams.get("collection") === "angiopharm";
-  if (collection && !payload?.id) return NextResponse.json({ error: "Войдите в аккаунт, которому менеджер открыл Ангиофарм." }, { status: 401 });
-  if (collection && (await hiddenBrandIds()).includes(ANGIOPHARM_ID) && !await angiopharmGranted(Number(payload?.id))) return NextResponse.json({ error: "Доступ к Ангиофарм открывает менеджер." }, { status: 403 });
+  if (collection && !isStaff && !payload?.id) return NextResponse.json({ error: "Войдите в аккаунт, которому менеджер открыл Ангиофарм." }, { status: 401 });
+  if (collection && !isStaff && (await hiddenBrandIds()).includes(ANGIOPHARM_ID) && !await angiopharmGranted(Number(payload?.id))) return NextResponse.json({ error: "Доступ к Ангиофарм открывает менеджер." }, { status: 403 });
   const customerId = payload?.id ? Number(payload.id) : null;
   const onlyStock = collection || searchParams.get("onlyStock") === "true";
 
@@ -218,7 +218,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const arrivalIds = arrivalFilter ? (await listArrivals({ wholesale, staff: isStaff, customerId, limit: Number.MAX_SAFE_INTEGER }))
     .filter((a) => a.isNew ? quick.includes("new") : quick.includes("back")).map((a) => a.productId) : [];
 
-  const brandVisibility = await visibleBrandsWhere(customerId);
+  const brandVisibility = await visibleBrandsWhere(customerId, isStaff);
   const accessWhere: Prisma.ProductWhereInput[] = [brandVisibility, ...(collection ? [angiopharmWhere() as Prisma.ProductWhereInput, wholesale ? { wholesaleStock: { gt: 0 } } : { stock: { gt: 0 } }] : [])];
   const where: any = {
     // скрытые в админ-панели товары покупатели не видят (корзина — ?ids= ниже — их ещё показывает)
@@ -264,7 +264,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const omit = searchParams.get("lite") === "1" ? { description: true } : undefined;
 
   // «Новинка» / «Снова в наличии» on the cards (lib/arrivals.ts): what came in 10 days and this customer can buy
-  const arrLabels = await arrivalLabels(wholesale, customerId);
+  const arrLabels = await arrivalLabels(wholesale, customerId, isStaff);
   const applyPrices = (product: any) => {
     const flat = withArrivalLabel(withFlatPrices(product, campaign, priceType === "franchise" || !!staff), arrLabels);
     if (!isAuthenticated) return maskGuestPrices(flat);

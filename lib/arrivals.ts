@@ -21,7 +21,7 @@ export async function listArrivals({ wholesale, limit = 40, staff = false, custo
   const places = staff || wholesale ? ["stock", "shop"] : ["shop"];
   const rows = await prisma.productArrival
     .findMany({
-      where: { docDate: { gte: since }, place: { in: places }, product: { ...catalogPhotoWhere(staff), AND: [await visibleBrandsWhere(customerId)] } },
+      where: { docDate: { gte: since }, place: { in: places }, product: { ...catalogPhotoWhere(staff), AND: [await visibleBrandsWhere(customerId, staff)] } },
       select: { docDate: true, place: true, firstReceiptAt: true, product: { select: { id: true, hidden: true, stock: true, wholesaleStock: true, images: { take: 1, select: { id: true } } } } },
       orderBy: { docDate: "desc" },
     })
@@ -60,14 +60,14 @@ export async function listArrivals({ wholesale, limit = 40, staff = false, custo
 type ArrivalLabel = "new" | "back";
 const labelCache = new Map<string, { at: number; map: Map<number, ArrivalLabel> }>();
 
-export async function arrivalLabels(wholesale: boolean, customerId?: number | null): Promise<Map<number, ArrivalLabel>> {
+export async function arrivalLabels(wholesale: boolean, customerId?: number | null, staff = false): Promise<Map<number, ArrivalLabel>> {
   const settings = await getArrivalSettings();
-  const key = `${wholesale ? "w" : "r"}:${settings.newDays}:${settings.backDays}:${JSON.stringify(await visibleBrandsWhere(customerId))}`;
+  const key = `${staff ? "staff" : wholesale ? "w" : "r"}:${settings.newDays}:${settings.backDays}:${JSON.stringify(await visibleBrandsWhere(customerId, staff))}`;
   const hit = labelCache.get(key);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.map;
   let list: Arrival[] = [];
   try {
-    list = await listArrivals({ wholesale, limit: 5000, customerId });
+    list = await listArrivals({ wholesale, limit: 5000, customerId, staff });
   } catch (e) {
     console.error("[arrivals] labels:", e instanceof Error ? e.message : e); // no labels — the catalog works on
   }
