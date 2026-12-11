@@ -1,0 +1,59 @@
+name: Verify genuine order-message previews
+on:
+  push:
+    branches: [ops/verify-order-message-previews]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Wait for the exact deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 120); do
+            result=$(gh run view 48756957388 -R WarriorLeyts/kosmetichka-b2b --json status,conclusion --jq '[.status,.conclusion]|@tsv')
+            if [ "$result" = $'completed\tsuccess' ]; then break; fi
+            case "$result" in completed*) echo 'Required deploy failed'; exit 1 ;; esac
+            [ "$attempt" -lt 120 ] || exit 1
+            sleep 10
+          done
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Verify real messages without database writes
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'VERIFY_PREVIEWS'
+          import {createRequire} from 'node:module';import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';import {execFileSync} from 'node:child_process';
+          const require=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient,Prisma}=require('@prisma/client'),ts=require('typescript');const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:url.toString()});
+          function load(name,deps){const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(name,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},fileName:name}).outputText,{module,exports:module.exports,require:n=>{if(!(n in deps))throw Error('Unexpected dependency');return deps[n]},Date,Map,Error,console:{log:()=>{}}});return module.exports;}
+          try{
+           const source=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();if(source!=='2b50f8a23d6d902dbe12d7820ba85652510811e6')throw Error('Unexpected deployed source');
+           const began=Date.now();const report=await db.$transaction(async tx=>{
+            await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '20s'");
+            const notice=load('lib/customerChatNotice.ts',{}),marks=load('lib/customerChatMarks.ts',{'@/lib/prisma':{prisma:tx},'@prisma/client':{Prisma},'./customerChatNotice':notice});
+            const recent=await tx.orderMessage.findMany({distinct:['orderId'],orderBy:{id:'desc'},select:{orderId:true},take:50}),ids=recent.map(r=>r.orderId);
+            const result=await marks.customerChatMarks(ids,{preview:true});let activities=0;for(const[id,m]of result){const latest=await tx.orderMessage.findFirst({where:{...notice.CUSTOMER_CHAT_NOTICE_WHERE,orderId:id},orderBy:{id:'desc'},select:{id:true}});if(m.lastCustomerMessageId!==(latest?.id??null))throw Error('Mark disagrees with latest genuine customer message');const a=m.customerActivity||[];if(a.length>24||m.customerActivityLimit!==12)throw Error('Unbounded previews');const rows=await tx.orderMessage.findMany({where:{id:{in:a.map(i=>i.id)}},select:{id:true,orderId:true,source:true,userId:true,isFromPicker:true,automatic:true,text:true}});for(const r of rows){if(r.orderId!==id||r.source!=='customer'||r.userId!==null||r.isFromPicker||r.automatic||r.text===notice.CUSTOMER_CONFIRMATION_TEXT)throw Error('Preview contains non-customer activity');}if(a.some(i=>i.text.length>500||i.text.includes('"_t"')))throw Error('Unexpected unbounded or structured payload');activities+=a.length;}
+            const excluded=await tx.orderMessage.count({where:{source:'customer',isFromPicker:false,OR:[{automatic:true},{text:notice.CUSTOMER_CONFIRMATION_TEXT}]}});
+            if(notice.customerActivity({id:1,text:notice.CUSTOMER_CONFIRMATION_TEXT,createdAt:new Date()})!==null)throw Error('Legacy confirmation visible');
+            return{ordersChecked:ids.length,activitiesChecked:activities,systemMessagesExcluded:excluded,marksMatchDatabase:true,previewsCustomerOnly:true,boundedPreviews:true,legacyConfirmationHidden:true,productionDatabaseWrites:0};
+           },{timeout:60000});
+           for(const p of['/api/team/orders','/api/team/orders/news']){const r=await fetch('https://kosmetichka-opt.ru'+p,{signal:AbortSignal.timeout(30000)});if(r.status!==401)throw Error('Guest not denied');}
+           const proof={at:new Date().toISOString(),source,...report,guestDenied:true,verificationMs:Date.now()-began};fs.writeFileSync('/tmp/kosmetichka-order-message-previews-verified.json',JSON.stringify(proof),{mode:0o600});console.log('ORDER_MESSAGE_PREVIEWS_VERIFIED',JSON.stringify(proof));
+          }finally{await db.$disconnect()}
+          VERIFY_PREVIEWS
