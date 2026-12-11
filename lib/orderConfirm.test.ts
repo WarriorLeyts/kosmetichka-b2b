@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ order: { findMany: vi.fn(), updateMany: vi.fn(), update: vi.fn() } }));
+const db = vi.hoisted(() => ({ order: { findMany: vi.fn(), updateMany: vi.fn(), update: vi.fn() }, orderMessage: { create: vi.fn() } }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 const n = vi.hoisted(() => ({ notify: vi.fn(async () => ({ customers: 1, devices: 1 })) }));
 vi.mock("@/lib/notify", () => n);
+vi.mock("@/lib/staffNotify", () => ({ notifyStaffLater: vi.fn() }));
 
 import { confirmOrderFor, isAwaiting, needsConfirm, sendConfirmReminders, waitingSince } from "./orderConfirm";
 
 beforeEach(() => vi.clearAllMocks());
+
+it.each([undefined, { id: 8, name: "Менеджер" }])("marks customer and staff confirmation notes as automatic", async staff => {
+  db.order.update.mockResolvedValue({}); db.orderMessage.create.mockResolvedValue({ id: 9 });
+  expect(await confirmOrderFor({ id: 7, status: "consultation", confirmRequestedAt: new Date(), customerConfirmed: false }, staff)).toBeNull();
+  expect(db.orderMessage.create).toHaveBeenCalledWith({ data: expect.objectContaining({ orderId: 7, source: "customer", automatic: true }) });
+});
 
 it("pausing hides confirmation without clearing its saved data; restoring re-enables it", async () => {
   const held = { id: 7, status: "no_contact", confirmRequestedAt: new Date(), customerConfirmed: false };

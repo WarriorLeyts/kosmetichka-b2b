@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { notify } from "@/lib/notify";
 import { notifyStaffLater } from "@/lib/staffNotify";
+import { CUSTOMER_CONFIRMATION_TEXT } from "./customerChatNotice";
 
 /**
  * The manager collects the order («Сборка», the only status where staff change items), then sends it
@@ -121,8 +122,8 @@ export async function confirmOrderFor(order: ConfirmableOrder, staff?: { id: num
   await prisma.orderMessage
     .create({
       data: staff
-        ? { orderId: order.id, source: "customer", userId: staff.id, text: `✅ ${staff.name?.trim() || "Менеджер"} подтвердил(а) заказ по договорённости с клиентом` }
-        : { orderId: order.id, source: "customer", text: "✅ Клиент подтвердил изменения в заказе" },
+        ? { orderId: order.id, source: "customer", userId: staff.id, automatic: true, text: `✅ ${staff.name?.trim() || "Менеджер"} подтвердил(а) заказ по договорённости с клиентом` }
+        : { orderId: order.id, source: "customer", automatic: true, text: CUSTOMER_CONFIRMATION_TEXT },
     })
     .catch(() => {});
   notifyStaffLater({ kind: "confirmed", orderId: order.id });

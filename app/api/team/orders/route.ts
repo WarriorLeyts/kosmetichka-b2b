@@ -101,7 +101,7 @@ export async function GET(request: NextRequest) {
   ]);
 
   // «Новое сообщение» marks in the list
-  const marks = await customerChatMarks(orders.map((o) => o.id));
+  const marks = await customerChatMarks(orders.map((o) => o.id), { preview: true });
 
   const countMap: Record<string, number> = {};
   for (const c of todayCounts) countMap[c.status] = c._count.id;
