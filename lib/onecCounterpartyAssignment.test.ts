@@ -52,6 +52,47 @@ describe("wholesale counterparty name and manager folder", () => {
     await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("несколько контрагентов");
     expect(io.odataCreate).not.toHaveBeenCalled();
   });
+  it("reuses the unique buyer in the selected manager folder when an employee buyer shares the phone", async () => {
+    io.phoneCounterpartyRefs.mockResolvedValue([OWNER, ORG]);
+    const original = io.odataGet.getMockImplementation()!;
+    io.odataGet.mockImplementation(async (entity: string, params: { $filter?: string } = {}) => params.$filter?.includes("Покупатель eq true")
+      ? [{ Ref_Key: OWNER, Parent_Key: FOLDER, Покупатель: true, DeletionMark: false, IsFolder: false }]
+      : original(entity, params));
+    const result = await assignCounterparty(customer, "Раяна", process.env);
+    expect(result).toMatchObject({ ref: OWNER, created: false, moved: false });
+    expect(io.phoneCounterpartyRefs).toHaveBeenCalledWith("89637067985", process.env, { buyersOnly: true });
+    expect(io.ensureCounterpartyAccounts).toHaveBeenCalledWith(OWNER, process.env);
+    expect(io.odataCreate).not.toHaveBeenCalled(); expect(io.odataPatch).not.toHaveBeenCalled();
+  });
+  it("does not guess between two buyers inside the selected folder", async () => {
+    io.phoneCounterpartyRefs.mockResolvedValue([OWNER, ORG]);
+    const original = io.odataGet.getMockImplementation()!;
+    io.odataGet.mockImplementation(async (entity: string, params: { $filter?: string } = {}) => params.$filter?.includes("Покупатель eq true")
+      ? [OWNER, ORG].map(Ref_Key => ({ Ref_Key, Parent_Key: FOLDER, Покупатель: true }))
+      : original(entity, params));
+    await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("В выбранной папке менеджера несколько покупателей");
+    expect(io.ensureCounterpartyAccounts).not.toHaveBeenCalled(); expect(io.odataCreate).not.toHaveBeenCalled(); expect(io.odataPatch).not.toHaveBeenCalled();
+  });
+  it("rejects deleted, supplier-only, foreign-folder or unexpected records in a scoped match", async () => {
+    io.phoneCounterpartyRefs.mockResolvedValue([OWNER, ORG]);
+    const original = io.odataGet.getMockImplementation()!;
+    io.odataGet.mockImplementation(async (entity: string, params: { $filter?: string } = {}) => params.$filter?.includes("Покупатель eq true")
+      ? [{ Ref_Key: OWNER, Parent_Key: FOLDER, Покупатель: true, DeletionMark: true }, { Ref_Key: ORG, Parent_Key: FOLDER, Покупатель: false }, { Ref_Key: OWNER, Parent_Key: ORG, Покупатель: true }, { Ref_Key: FOLDER, Parent_Key: FOLDER, Покупатель: true }]
+      : original(entity, params));
+    await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("несколько контрагентов");
+    expect(io.odataCreate).not.toHaveBeenCalled(); expect(io.odataPatch).not.toHaveBeenCalled();
+  });
+  it("does not move an ambiguously matched buyer if its folder changes before assignment", async () => {
+    io.phoneCounterpartyRefs.mockResolvedValue([OWNER, ORG]);
+    const original = io.odataGet.getMockImplementation()!;
+    io.odataGet.mockImplementation(async (entity: string, params: { $filter?: string } = {}) => {
+      if (params.$filter?.includes("Покупатель eq true")) return [{ Ref_Key: OWNER, Parent_Key: FOLDER, Покупатель: true }];
+      if (entity.startsWith("Catalog_Контрагенты(guid")) return { Ref_Key: OWNER, Parent_Key: ORG };
+      return original(entity, params);
+    });
+    await expect(assignCounterparty(customer, "Раяна", process.env)).rejects.toThrow("Папка найденного покупателя изменилась");
+    expect(io.odataCreate).not.toHaveBeenCalled(); expect(io.odataPatch).not.toHaveBeenCalled();
+  });
   it("does not replace an explicit unavailable ID with a phone match or a new counterparty", async () => {
     io.findCounterparty.mockResolvedValue(ORG);
     await expect(assignCounterparty({ ...customer, oneCId: OWNER }, "Раяна", process.env)).rejects.toThrow("Проверьте код 1С");
