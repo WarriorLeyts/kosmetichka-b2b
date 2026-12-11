@@ -1,0 +1,46 @@
+name: Inspect reported buyer identity and manager folder
+on:
+  push:
+    branches: [ops/anna-buyer-identity]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Read the reported customer matches without mutations
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'INSPECT_IDENTITY'
+          import {createRequire} from 'node:module';import fs from 'node:fs';import path from 'node:path';
+          const require=createRequire(path.join(process.cwd(),'package.json')),{PrismaClient}=require('@prisma/client');const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');const db=new PrismaClient({datasourceUrl:url.toString()});
+          try{
+           const hash='35683a0489211d34aa2f6786c1c7152f';const ids=await db.$queryRaw`SELECT "id" FROM "Customer" WHERE md5("phone")=${hash}`;if(ids.length!==1)throw Error('Reported phone does not identify exactly one site customer');
+           const c=await db.customer.findUnique({where:{id:ids[0].id},select:{id:true,name:true,phone:true,oneCId:true,manager:true,phoneUnverified:true,priceType:true}});
+           const {phoneCounterpartyRefs}=await import(path.join(process.cwd(),'scripts/onec-orders.js')),{odataGet,odataAll}=await import(path.join(process.cwd(),'scripts/onec-odata.js'));
+           const refs=await phoneCounterpartyRefs(c.phone),buyers=await phoneCounterpartyRefs(c.phone,process.env,{buyersOnly:true});
+           const rows=refs.length?await odataGet('Catalog_Контрагенты',{$select:'Ref_Key,Description,Parent_Key,Покупатель,DeletionMark,IsFolder',$filter:refs.map(id=>`Ref_Key eq guid'${id}'`).join(' or ')}):[];
+           const folders=await odataAll('Catalog_Контрагенты',{$select:'Ref_Key,Description,Parent_Key,DeletionMark',$filter:'IsFolder eq true'},5000),byRef=new Map(folders.map(r=>[r.Ref_Key,r]));
+           const chain=ref=>{const out=[];for(let i=0;i<8&&byRef.has(ref);i++){const f=byRef.get(ref);out.push({ref,name:f.Description,deleted:f.DeletionMark});ref=f.Parent_Key;}return out};
+           const cached=await db.oneCCustomer.findMany({where:{OR:[{phone:c.phone},{phones:{has:c.phone}}]},select:{oneCId:true,name:true,manager:true,priceType:true}});
+           const orders=await db.order.findMany({where:{customerId:c.id},orderBy:{createdAt:'desc'},take:5,select:{id:true,status:true,createdAt:true,oneCError:true,oneCNumber:true,oneCStockNumber:true,pickerId:true}});
+           const mask=s=>String(s||'').replace(/\+?\d[\d\s().-]{8,}\d/g,'[телефон]');
+           const report={at:new Date().toISOString(),customer:{...c,phone:undefined},allMatches:refs.length,buyerMatches:buyers.length,counterparties:rows.map(r=>({ref:r.Ref_Key,name:mask(r.Description),buyer:r.Покупатель,deleted:r.DeletionMark,folderChain:chain(r.Parent_Key)})),cached:cached.map(r=>({...r,name:mask(r.name)})),orders};
+           fs.writeFileSync('/tmp/kosmetichka-anna-identity.json',JSON.stringify(report),{mode:0o600});console.log('ANNA_IDENTITY_DIAGNOSIS',JSON.stringify(report));
+          }finally{await db.$disconnect()}
+          INSPECT_IDENTITY
