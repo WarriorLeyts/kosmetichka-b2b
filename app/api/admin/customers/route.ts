@@ -4,6 +4,10 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { foreignContactPhone, normalizePhone, registrationEmail, toSmsAeroPhone } from "@/lib/phone";
+import { uniqueOneCCustomer } from "@/lib/oneCCustomerMatch";
+import { readGroupRegistry } from "@/scripts/onec-manager-renames.js";
+import { canonicalGroupName } from "@/scripts/onec-groups.js";
+import { isGuid } from "@/scripts/onec-orders.js";
 
 const PRICE_TYPES = ["retail", "wholesale", "big_wholesale", "franchise"];
 class DuplicateCustomer extends Error {}
@@ -40,18 +44,29 @@ export async function POST(request: Request) {
       const customer = await prisma.$transaction(async (tx) => {
         const exists = await tx.customer.findFirst({ where: { OR: [{ phone }, ...(email ? [{ email: { equals: email, mode: "insensitive" as const } }] : [])] }, select: { id: true } });
         if (exists) throw new DuplicateCustomer();
+        // An administrator can identify an existing wholesale buyer without claiming SMS ownership
+        // or linking a loyalty card. Imported customers are restricted to our registered 1C folders.
+        let oneCLink: { oneCId: string; manager: string; managerAcquisitionEligible: false } | undefined;
+        if (priceType !== "retail" && smsPhone) {
+          const match = await uniqueOneCCustomer(phone, tx);
+          if (match && isGuid(match.oneCId) && match.manager) {
+            const registry = await readGroupRegistry(tx);
+            const manager = canonicalGroupName(match.manager, registry);
+            if (registry.folders.some(folder => folder.name === manager)) oneCLink = { oneCId: match.oneCId, manager, managerAcquisitionEligible: false };
+          }
+        }
         const created = await tx.customer.create({ data: {
           name, phone, email, companyName: companyName || null, address: address || null,
           password: hashedPassword, role: "customer", priceType,
           wholesaleAccess: ["wholesale", "big_wholesale"].includes(priceType) ? priceType : null,
           isApproved: body.isApproved ?? true, isActive: true,
-          // Manually entered contacts are not SMS ownership verification. Cards and counterparties
-          // are explicitly linked later in the customer card, never guessed from this number.
+          // Keep phone ownership and loyalty-card linking separate from this staff-only buyer link.
           phoneUnverified: true,
+          ...oneCLink,
         }, select: { id: true, phone: true, email: true, isApproved: true, priceType: true } });
         await tx.adminAuditLog.create({ data: {
           userId: Number(admin.id), userName: String(admin.email ?? "admin"), action: "create", entity: "customer", entityId: String(created.id),
-          summary: `Создан аккаунт клиента №${created.id}`, after: { priceType: created.priceType, isApproved: created.isApproved },
+          summary: `Создан аккаунт клиента №${created.id}`, after: { priceType: created.priceType, isApproved: created.isApproved, ...(oneCLink ? { oneCId: oneCLink.oneCId, manager: oneCLink.manager, oneCLinkSource: "imported_buyer_phone" } : {}) },
         } });
         return created;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

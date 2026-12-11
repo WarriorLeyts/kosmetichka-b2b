@@ -7,10 +7,11 @@ const ORG = "44444444-4444-4444-4444-444444444444";
 const PROD = "55555555-5555-5555-5555-555555555555";
 let buyerExists = true;
 let cardOwner = false;
+const phoneRows = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[] }));
 
 vi.mock("../scripts/onec-odata.js", () => ({
   odataCreate: vi.fn(),
-  odataAll: vi.fn(async () => []),
+  odataAll: vi.fn(async () => phoneRows.rows),
   odataGet: vi.fn(async (entity: string, params: { $filter?: string } = {}) => {
     const f = params.$filter || "";
     if (entity === "Document_ЗаказПокупателя" && f.startsWith("Date gt")) return [{ Ref_Key: TPL, Number: "СА-000100", Date: "2026-11-01T10:00:00", DeletionMark: false }];
@@ -36,7 +37,7 @@ const order = (customer: Record<string, unknown>) => ({
 });
 
 describe("not in 1С: the common «Покупатель с сайта»", () => {
-  beforeEach(() => { buyerExists = true; cardOwner = false; clearCounterpartyPhoneCache(); });
+  beforeEach(() => { buyerExists = true; cardOwner = false; phoneRows.rows = []; clearCounterpartyPhoneCache(); });
 
   it("reports account validation failure instead of silently allowing export", async () => {
     const r = await prepareOrder(order({ loyaltyCard: null }), process.env, { fillAccounts: true });
@@ -72,6 +73,16 @@ describe("not in 1С: the common «Покупатель с сайта»", () => 
     const r = await prepareOrder(order({ priceType: "wholesale", loyaltyCard: null }));
     expect(r.siteBuyer).toBe(false);
     expect(r.problems[0]).toMatch(/Оптовый покупатель/);
+  });
+  it("prepares a wholesale order for the existing buyer when a supplier shares the full phone", async () => {
+    phoneRows.rows = [{ Ref_Key: BUYER, Покупатель: true, НомерТелефонаДляПоиска: "+7 (900) 111-22-33" }, { Ref_Key: TPL, Покупатель: false, НомерТелефонаДляПоиска: "89001112233" }];
+    const r = await prepareOrder(order({ priceType: "wholesale" }));
+    expect(r.problems).toEqual([]); expect(r.siteBuyer).toBe(false); expect(r.body.Контрагент_Key).toBe(BUYER);
+  });
+  it("explains that several buyers require an explicit selection instead of calling them missing", async () => {
+    phoneRows.rows = [BUYER, TPL].map(Ref_Key => ({ Ref_Key, Покупатель: true, НомерТелефонаДляПоиска: "89001112233" }));
+    const r = await prepareOrder(order({ priceType: "wholesale" }));
+    expect(r.problems[0]).toMatch(/несколько покупателей/); expect(r.problems[0]).toMatch(/код 1С/); expect(r.siteBuyer).toBe(false);
   });
   it("no «Покупатель с сайта» in 1С → a clear problem", async () => {
     buyerExists = false;

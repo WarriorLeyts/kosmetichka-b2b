@@ -170,35 +170,40 @@ let phoneMemo = null;
 let phoneLoading = null;
 export function clearCounterpartyPhoneCache() { phoneMemo = null; phoneLoading = null; }
 /** Full normalised comparison handles +7, 8, ten digits, spaces, parentheses and dashes in 1С too. */
-export async function phoneCounterpartyRefs(phone, env = process.env) {
+export async function phoneCounterpartyRefs(phone, env = process.env, { buyersOnly = false } = {}) {
   const number = counterpartyPhone(phone);
   if (!number) return [];
   const key = `${env.ODATA_BASE_URL || ""}:${env.ODATA_USER || ""}`;
   let memo = phoneMemo;
   if (!memo || memo.key !== key || Date.now() - memo.at >= 60_000) {
     if (!phoneLoading || phoneLoading.key !== key) {
-      const promise = odataAll("Catalog_Контрагенты", { $filter: "DeletionMark eq false and IsFolder eq false", $select: "Ref_Key,DeletionMark,IsFolder,Description,НаименованиеПолное,НомерТелефонаДляПоиска,КонтактнаяИнформация" }, 5000, env).then((rows) => {
+      const promise = odataAll("Catalog_Контрагенты", { $filter: "DeletionMark eq false and IsFolder eq false", $select: "Ref_Key,DeletionMark,IsFolder,Покупатель,Description,НаименованиеПолное,НомерТелефонаДляПоиска,КонтактнаяИнформация" }, 5000, env).then((rows) => {
         const byPhone = new Map();
+        const buyersByPhone = new Map();
         for (const row of rows) {
           if (row.DeletionMark || row.IsFolder || !isGuid(row.Ref_Key)) continue;
           for (const n of phonesFromCounterparty(row)) {
             const key = counterpartyPhone(n);
             const refs = byPhone.get(key) || new Set(); refs.add(row.Ref_Key); byPhone.set(key, refs);
+            if (row.Покупатель === true) {
+              const buyers = buyersByPhone.get(key) || new Set(); buyers.add(row.Ref_Key); buyersByPhone.set(key, buyers);
+            }
           }
         }
-        const result = { key, at: Date.now(), byPhone }; phoneMemo = result; return result;
+        const result = { key, at: Date.now(), byPhone, buyersByPhone }; phoneMemo = result; return result;
       });
       phoneLoading = { key, promise };
       promise.finally(() => { if (phoneLoading?.promise === promise) phoneLoading = null; }).catch(() => {});
     }
     memo = await phoneLoading.promise;
   }
-  const refs = memo.byPhone.get(number);
+  const refs = (buyersOnly ? memo.buyersByPhone : memo.byPhone).get(number);
   return refs ? [...refs] : [];
 }
 
 export async function findPhoneCounterparty(phone, env = process.env) {
-  const refs = await phoneCounterpartyRefs(phone, env);
+  // A supplier may have the same contact phone; only buyers are automatic order destinations.
+  const refs = await phoneCounterpartyRefs(phone, env, { buyersOnly: true });
   return refs.length === 1 ? refs[0] : null;
 }
 
@@ -346,9 +351,14 @@ export async function prepareOrder(order, env = process.env, { createMissingCont
     counterpartyRef = await findSiteBuyer(env);
     siteBuyer = Boolean(counterpartyRef);
   }
-  if (!counterpartyRef) problems.push(wholesale
-    ? `Оптовый покупатель «${c.companyName || c.name || c.phone}» не найден в 1С. ${c.manager ? `Менеджер «${c.manager}» назначен, но привязка к контрагенту отсутствует или недействительна. Проверьте код 1С и телефоны клиента.` : "Назначьте ему менеджера 1С и личного контрагента."}`
-    : `Покупатель «${c.companyName || c.name || c.phone}» не найден по карте и телефону, и в 1С нет контрагента «${env.ONEC_SITE_BUYER || SITE_BUYER_NAME}»`);
+  if (!counterpartyRef) {
+    const ambiguousBuyers = wholesale && (await phoneCounterpartyRefs(c.phone, env, { buyersOnly: true })).length > 1;
+    problems.push(ambiguousBuyers
+      ? `В 1С несколько покупателей с телефоном клиента «${c.companyName || c.name || c.phone}». Выберите нужного контрагента в карточке клиента и укажите его код 1С.`
+      : wholesale
+        ? `Оптовый покупатель «${c.companyName || c.name || c.phone}» не найден в 1С. ${c.manager ? `Менеджер «${c.manager}» назначен, но привязка к контрагенту отсутствует или недействительна. Проверьте код 1С и телефоны клиента.` : "Назначьте ему менеджера 1С и личного контрагента."}`
+        : `Покупатель «${c.companyName || c.name || c.phone}» не найден по карте и телефону, и в 1С нет контрагента «${env.ONEC_SITE_BUYER || SITE_BUYER_NAME}»`);
+  }
   let contractRef = counterpartyRef ? await findContract(counterpartyRef, template.Организация_Key, moscowLocal(order.createdAt), env) : null;
   // no contract with our organisation (e.g. only with another one) — make «Основной договор», as the integration did
   if (counterpartyRef && !contractRef && createMissingContract) contractRef = (await createContract(counterpartyRef, c.priceType, template, env)).Ref_Key;
