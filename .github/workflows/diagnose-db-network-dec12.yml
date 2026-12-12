@@ -1,0 +1,44 @@
+name: Diagnose database network incident December 12
+on:
+  push:
+    branches: [ops/diagnose-db-network-dec12]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Read-only production network and database diagnostics
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'DIAGNOSE_DB'
+          import {createRequire} from 'node:module';import path from 'node:path';import os from 'node:os';import fs from 'node:fs';import net from 'node:net';import dns from 'node:dns/promises';import{execFileSync}from'node:child_process';
+          const require=createRequire(path.join(process.cwd(),'package.json')),{Client}=require('pg');
+          const report={at:new Date().toISOString(),host:os.hostname(),uptime:os.uptime(),memory:{free:os.freemem(),total:os.totalmem()},load:os.loadavg()};
+          function cmd(file,args,timeout=5000){try{return execFileSync(file,args,{encoding:'utf8',timeout,stdio:['ignore','pipe','pipe']}).trim()}catch(e){return 'unavailable:'+String(e.code||e.status||'error')}}
+          const target=new URL(process.env.DATABASE_URL);report.database={host:target.hostname,port:Number(target.port||5432),options:Object.fromEntries(['connection_limit','pool_timeout','connect_timeout','application_name','sslmode'].map(k=>[k,target.searchParams.get(k)]))};
+          report.route=cmd('ip',['route','get',target.hostname]);report.disk=cmd('df',['-h','/']);
+          let processes=[];try{processes=JSON.parse(cmd('pm2',['jlist']));report.processes=processes.map(p=>({name:p.name,pid:p.pid,status:p.pm2_env.status,restarts:p.pm2_env.restart_time,uptime:p.pm2_env.pm_uptime,memory:p.monit?.memory,cpu:p.monit?.cpu,dbHost:p.pm2_env.DATABASE_URL?new URL(p.pm2_env.DATABASE_URL).hostname:null}));}catch{report.processesUnavailable=true;}
+          try{report.resolved=await dns.lookup(target.hostname,{all:true});}catch(e){report.dnsError=e.code;}
+          report.tcp=[];for(let i=0;i<3;i++){const began=Date.now();const result=await new Promise(resolve=>{const s=net.createConnection({host:target.hostname,port:Number(target.port||5432)});s.setTimeout(3000);s.once('connect',()=>{s.destroy();resolve({connected:true,ms:Date.now()-began})});s.once('timeout',()=>{s.destroy();resolve({connected:false,error:'TIMEOUT',ms:Date.now()-began})});s.once('error',e=>resolve({connected:false,error:e.code,ms:Date.now()-began}));});report.tcp.push(result);if(i<2)await new Promise(r=>setTimeout(r,2000));}
+          const u=new URL(target);for(const k of['connection_limit','pool_timeout','connect_timeout'])u.searchParams.delete(k);const client=new Client({connectionString:u.toString(),connectionTimeoutMillis:4000,query_timeout:4000,statement_timeout:4000,application_name:'kosmetichka-incident-check'});client.on('error',()=>{});
+          try{await client.connect();report.dbQuery={reachable:true};report.dbLimits=(await client.query("select current_setting('max_connections') as maximum,current_setting('superuser_reserved_connections') as reserved")).rows;report.dbSessions=(await client.query("select case when application_name like 'kosmetichka-%' then application_name else 'other' end as app,state,wait_event_type,count(*)::int as n,max(extract(epoch from now()-state_change))::int as max_state_age from pg_stat_activity where backend_type='client backend' group by 1,2,3 order by n desc")).rows;}catch(e){report.dbQuery={reachable:false,code:e.code||null,type:e.constructor.name,message:/timeout|timed out/i.test(e.message)?'timeout':/remaining connection slots/.test(e.message)?'reserved connections':/password authentication failed/.test(e.message)?'authentication':'connection failed'};}finally{await client.end().catch(()=>{});}
+          report.sockets={established:cmd('sh',['-c',"ss -tan state established '( dport = :5432 )' | wc -l"]),synSent:cmd('sh',['-c',"ss -tan state syn-sent '( dport = :5432 )' | wc -l"])};
+          const dataDirs=[process.env.DATA_DIR,...processes.map(p=>p.pm2_env.DATA_DIR),path.join(os.homedir(),'kosmetichka-data'),path.join(process.cwd(),'data')].filter(Boolean);for(const dir of [...new Set(dataDirs)]){const f=path.join(dir,'server-errors.log');if(!fs.existsSync(f))continue;const st=fs.statSync(f),n=Math.min(st.size,2000000),buf=Buffer.alloc(n),fd=fs.openSync(f,'r');fs.readSync(fd,buf,0,n,st.size-n);fs.closeSync(fd);const rows=buf.toString().split('\n').flatMap(l=>{try{return[JSON.parse(l)]}catch{return[]}});const groups={};for(const r of rows.filter(r=>Date.parse(r.at)>Date.now()-30*60000)){const code=String(r.message||'').match(/P\d{4}|EHOSTUNREACH|ECONNREFUSED|ETIMEDOUT/)?.[0]||'other';const key=String(r.path||'').replace(/\d+/g,':id')+' '+code;groups[key]=(groups[key]||0)+1;}report.recentErrors={lastAt:rows.at(-1)?.at,groups};break;}
+          report.routeRules=cmd('ip',['rule','show']);fs.writeFileSync('/tmp/kosmetichka-db-network-dec12.json',JSON.stringify(report),{mode:0o600});console.log('DB_NETWORK_DIAGNOSTIC',JSON.stringify(report));
+          DIAGNOSE_DB
