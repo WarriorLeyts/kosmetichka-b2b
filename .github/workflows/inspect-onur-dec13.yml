@@ -28,10 +28,11 @@ jobs:
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'DIAGNOSE_DB'
           const base=process.env.ODATA_BASE_URL.replace(/\/+$/,'')+'/',auth=Buffer.from(`${process.env.ODATA_USER}:${process.env.ODATA_PASSWORD}`).toString('base64');
-          async function get(path,params={}){const r=await fetch(base+encodeURI(path)+'?'+new URLSearchParams({$format:'json',...params}),{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(30000)});return{status:r.status,...(r.ok?{body:await r.json()}:{})};}
+          async function get(path,params={}){const r=await fetch(base+encodeURI(path)+'?'+new URLSearchParams({$format:'json',...params}).toString().replace(/\+/g,'%20'),{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(30000)});const text=await r.text();let body;try{body=JSON.parse(text)}catch{}return{status:r.status,...(r.ok?{body}:{error:body?.['odata.error']?.message?.value?.slice(0,500)})};}
           const report={at:new Date().toISOString()};
           report.units=await get('Catalog_СтруктурныеЕдиницы',{$select:'Ref_Key,Description,DeletionMark',$filter:"Ref_Key eq guid'e45cb18f-a06b-11f1-b227-10ffe0cbb38c'"});
-          const r=await fetch(base+'$metadata',{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(30000)});report.metadataStatus=r.status;
-          if(r.ok){const xml=await r.text();report.entities=[...xml.matchAll(/<EntitySet\s+Name="([^"]+)"/g)].map(x=>x[1]).filter(x=>/Запас|Свободн|Цен[ыа]|Остатк/.test(x)).filter(x=>!x.startsWith('Document_'));report.registers=[...xml.matchAll(/<EntityType\s+Name="([^"]+)"[^>]*>([\s\S]*?)<\/EntityType>/g)].filter(x=>/^AccumulationRegister_/.test(x[1])&&/Запас|Свободн|Остатк/.test(x[1])).map(x=>({name:x[1],fields:[...x[2].matchAll(/<Property\s+Name="([^"]+)"[^>]*Type="([^"]+)"/g)].map(y=>({name:y[1],type:y[2]}))}));}
-          console.log('ONUR_SOURCE',JSON.stringify(report));
+          report.balance=await get('AccumulationRegister_ЗапасыНаСкладах/Balance',{$filter:"СтруктурнаяЕдиница_Key eq guid'e45cb18f-a06b-11f1-b227-10ffe0cbb38c'",$top:'2'});
+          const r=await fetch(base+'$metadata',{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(30000)});
+          if(r.ok){const xml=await r.text();report.exchangeEntities=[...xml.matchAll(/<EntitySet\s+Name="([^"]+)"/g)].map(x=>x[1]).filter(x=>/Обмен|Сайт/.test(x)&&!x.startsWith('Document_'));report.balanceMetadata=[...xml.matchAll(/<FunctionImport[^>]*Name="([^"]*ЗапасыНаСкладах[^"]*)"[\s\S]*?<\/FunctionImport>/g)].map(x=>x[0]);}
+          console.log('ONUR_BALANCE',JSON.stringify(report));
           DIAGNOSE_DB
