@@ -27,20 +27,11 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'cd ~/kosmetichka-b2b && node --env-file=.env --input-type=module' <<'DIAGNOSE_DB'
-          import { createRequire } from 'node:module';
-          import path from 'node:path';
-          import fs from 'node:fs';
-          const require=createRequire(path.join(process.cwd(),'package.json'));
-          const {PrismaClient}=require('@prisma/client');const {XMLParser}=require('fast-xml-parser');
-          const url=new URL(process.env.DATABASE_URL);url.searchParams.set('connection_limit','1');url.searchParams.set('connect_timeout','6');const db=new PrismaClient({datasourceUrl:url.toString()});
+          const base=process.env.ODATA_BASE_URL.replace(/\/+$/,'')+'/',auth=Buffer.from(`${process.env.ODATA_USER}:${process.env.ODATA_PASSWORD}`).toString('base64');
+          async function get(path,params={}){const r=await fetch(base+encodeURI(path)+'?'+new URLSearchParams({$format:'json',...params}),{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(30000)});return{status:r.status,...(r.ok?{body:await r.json()}:{})};}
           const report={at:new Date().toISOString()};
-          try{report.warehouses=await db.warehouse.findMany({select:{guid:true,name:true,_count:{select:{stock:true}}}});}catch(e){report.warehousesError={type:e.constructor.name,code:e.code};}
-          await db.$disconnect();
-          const dir=process.env.DATA_DIR?path.join(process.env.DATA_DIR,'1c'):path.join(process.cwd(),'data/1c');const parser=new XMLParser({ignoreAttributes:false,attributeNamePrefix:''});const arr=v=>v?Array.isArray(v)?v:[v]:[];
-          for(const file of ['offers.xml','import.xml']){try{const f=path.join(dir,file),d=parser.parse(fs.readFileSync(f,'utf8')).КоммерческаяИнформация,p=d?.ПакетПредложений||d?.Классификатор;report[file]={modified:fs.statSync(f).mtime.toISOString(),warehouses:p?.Склады,offers:arr(p?.Предложения?.Предложение).length,priceTypes:p?.ТипыЦен};}catch(e){report[file]={error:e.code||e.name}}}
-          if(process.env.ODATA_BASE_URL){try{const endpoint=process.env.ODATA_BASE_URL.replace(/\/+$/,'')+'/';const auth=Buffer.from(`${process.env.ODATA_USER}:${process.env.ODATA_PASSWORD}`).toString('base64');
-          const r=await fetch(endpoint+encodeURIComponent('Catalog_Склады')+'?'+new URLSearchParams({$format:'json',$select:'Ref_Key,Description,DeletionMark', $top:'100'}),{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(20000)});report.onecWarehouses={status:r.status};if(r.ok)report.onecWarehouses.rows=(await r.json()).value;
-          }catch(e){report.onecWarehouses={error:e.name}}}
-          console.log('ONUR_INSPECTION',JSON.stringify(report));
+          report.units=await get('Catalog_СтруктурныеЕдиницы',{$select:'Ref_Key,Description,DeletionMark',$filter:"Ref_Key eq guid'e45cb18f-a06b-11f1-b227-10ffe0cbb38c'"});
+          const r=await fetch(base+'$metadata',{headers:{Authorization:`Basic ${auth}`},signal:AbortSignal.timeout(30000)});report.metadataStatus=r.status;
+          if(r.ok){const xml=await r.text();report.entities=[...xml.matchAll(/<EntitySet\s+Name="([^"]+)"/g)].map(x=>x[1]).filter(x=>/Запас|Свободн|Цен[ыа]|Остатк/.test(x)).filter(x=>!x.startsWith('Document_'));report.registers=[...xml.matchAll(/<EntityType\s+Name="([^"]+)"[^>]*>([\s\S]*?)<\/EntityType>/g)].filter(x=>/^AccumulationRegister_/.test(x[1])&&/Запас|Свободн|Остатк/.test(x[1])).map(x=>({name:x[1],fields:[...x[2].matchAll(/<Property\s+Name="([^"]+)"[^>]*Type="([^"]+)"/g)].map(y=>({name:y[1],type:y[2]}))}));}
+          console.log('ONUR_SOURCE',JSON.stringify(report));
           DIAGNOSE_DB
-
