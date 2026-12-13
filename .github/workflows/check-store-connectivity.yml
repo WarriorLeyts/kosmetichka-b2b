@@ -1,0 +1,42 @@
+name: Store connectivity
+on:
+  push:
+    branches: [ops/check-store-connectivity]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Check availability
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -s' <<'CHECK'
+          date -u
+          nginx -T 2>/dev/null | grep -E '^\s*(deny |allow |limit_req |limit_conn |geo |ssl_protocols |access_log |return 444|root /.*kosmetichka)' | sort -u | head -40
+          iptables -S INPUT | cut -d ' ' -f1-3 | sort | uniq -c
+          python3 - <<'PY'
+          import collections,glob,re
+          for p in glob.glob('/var/log/nginx/*access*.log'):
+           c=collections.Counter()
+           for l in open(p,errors='ignore'):
+            m=re.search(r'13/Dec/2026:(14|17):4[0123]:.*?"(GET|POST) ([^ ?]+).*?" (\d{3}) ',l)
+            if m:c[m[1],'iPhone' if 'iPhone' in l else 'other','home' if m[3]=='/' else 'js' if m[3].endswith('.js') else 'other',m[4]]+=1
+           print(p,c.most_common(24))
+          PY
+          CHECK
