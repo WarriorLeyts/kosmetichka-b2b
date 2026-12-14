@@ -14,7 +14,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for target in WarriorLeyts/kosmetichka-app:49238561854; do
+          for target in WarriorLeyts/kosmetichka-app:49243596871; do
             for attempt in $(seq 1 120); do
               result=$(gh run view "${target##*:}" -R "${target%:*}" --json status,conclusion --jq '[.status,.conclusion]|@tsv')
               if [ "$result" = $'completed\tsuccess' ]; then break; fi
@@ -41,22 +41,22 @@ jobs:
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
-          mkdir -p "$RUNNER_TEMP/concept-compact-dec14-release/staff"
-          gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/concept-compact-dec14-release"
-          cd "$RUNNER_TEMP/concept-compact-dec14-release"
+          mkdir -p "$RUNNER_TEMP/concept-number-dec14-release/staff"
+          gh release download team-web-latest -R WarriorLeyts/kosmetichka-app -p kosmetichka-team-web.tar.gz -D "$RUNNER_TEMP/concept-number-dec14-release"
+          cd "$RUNNER_TEMP/concept-number-dec14-release"
           tar -xzf kosmetichka-team-web.tar.gz -C staff
           test -s staff/index.html
           python -c "import pathlib; assert any('concept-team-1' in p.read_text() and 'concept-favorites' in p.read_text() for p in pathlib.Path('staff/_expo/static/js/web').glob('*.js'))"
           sha256sum kosmetichka-team-web.tar.gz
-          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'set -e; test ! -e ~/kosmetichka-team-web.concept-compact-dec14-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.concept-compact-dec14-stage'
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'set -e; test ! -e ~/kosmetichka-team-web.concept-number-dec14-stage; cp -a ~/kosmetichka-team-web ~/kosmetichka-team-web.concept-number-dec14-stage'
           export RSYNC_RSH="ssh -i $HOME/.ssh/id_deploy -p ${PORT:-22} -o ServerAliveInterval=30"
-          rsync -azc --timeout=120 staff/ "${USER:-root}@$HOST:kosmetichka-team-web.concept-compact-dec14-stage/"
+          rsync -azc --timeout=120 staff/ "${USER:-root}@$HOST:kosmetichka-team-web.concept-number-dec14-stage/"
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'INSTALL_TEAM'
-          stage="$HOME/kosmetichka-team-web.concept-compact-dec14-stage"
+          stage="$HOME/kosmetichka-team-web.concept-number-dec14-stage"
           test -s "$stage/index.html"
           find "$stage" -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.json' -o -name '*.svg' -o -name '*.ttf' \) -size +1k -print0 | while IFS= read -r -d '' item; do brotli -q 6 -k -f "$item"; gzip -9 -k -f "$item"; done
           chmod -R a+rX "$stage"
-          backup="$HOME/kosmetichka-team-web.before-concept-compact-dec14-$(date +%s)"
+          backup="$HOME/kosmetichka-team-web.before-concept-number-dec14-$(date +%s)"
           mv "$HOME/kosmetichka-team-web" "$backup"
           if ! mv "$stage" "$HOME/kosmetichka-team-web"; then mv "$backup" "$HOME/kosmetichka-team-web"; exit 1; fi
           echo 'TEAM_ORDER_MESSAGE_PREVIEWS_INSTALLED'
@@ -83,7 +83,7 @@ jobs:
           def fetch(path):
             req=urllib.request.Request(base+path,headers={'Cache-Control':'no-cache','Accept-Encoding':'identity'})
             return urllib.request.urlopen(req,timeout=45).read()
-          page=fetch('/admin/?verify=concept-compact-dec14-'+str(int(time.time())))
+          page=fetch('/admin/?verify=concept-number-dec14-'+str(int(time.time())))
           src=re.search(rb'<script[^>]+src="([^"]*entry-[a-f0-9]+\.js)"',page).group(1).decode()
           code=fetch(src)
           for marker in ['concept-team-1','concept-favorites']:
