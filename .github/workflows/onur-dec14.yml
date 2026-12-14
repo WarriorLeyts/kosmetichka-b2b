@@ -27,5 +27,28 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          grep -nE 'listen |server_name |location .*api/|location / ' /etc/nginx/sites-enabled/kosmetichka|head -36
+          set -eu
+          f=$(readlink -f /etc/nginx/sites-enabled/kosmetichka)
+          backup=$(mktemp /root/concept-nginx.XXXXXX)
+          cp -p "$f" "$backup"
+          python3 - "$f" <<'PY'
+          import sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          a="server_name kosmetichka-opt.ru;"
+          assert s.count(a)==1 and "location = /api/team/concept/sync" not in s
+          p.write_text(s.replace(a,a+"""
+              location = /api/team/concept/sync {
+                  client_max_body_size 8m;
+                  proxy_set_header Cookie "";
+                  proxy_set_header Authorization "";
+                  proxy_pass http://127.0.0.1:31471/sync;
+              }
+          """))
+          PY
+          if ! nginx -t || ! systemctl reload nginx; then cp -p "$backup" "$f";exit 1;fi
+          sleep 2
+          if [ "$(curl -s -X POST -o /dev/null -w '%{http_code}' --resolve kosmetichka-opt.ru:443:127.0.0.1 https://kosmetichka-opt.ru/api/team/concept/sync)" != 401 ];then cp -p "$backup" "$f";systemctl reload nginx;exit 1;fi
+          echo READY
           SCRIPT
