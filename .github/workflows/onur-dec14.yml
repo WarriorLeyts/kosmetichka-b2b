@@ -29,37 +29,70 @@ jobs:
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           set -eu
           cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {withPriceImportLock} from './scripts/price-import-lock.js'
-          import {CONCEPT_GUID,offerTotalStock,wholesaleAvailable} from './scripts/onec-helpers.js'
-          import {loadCategoryCSettings} from './scripts/category-c-settings.js'
-          import {originalPerfumeCategories,shopReserve} from './scripts/wholesale-stock-policy.js'
-          import {PrismaClient,Prisma} from '@prisma/client'
-          const db=new PrismaClient()
-          await withPriceImportLock(async()=>{
-          const policy=await loadCategoryCSettings(db)
-          const categories=originalPerfumeCategories(await db.category.findMany({select:{guid:true,name:true,parentGuid:true}}))
-          const rows=await db.product.findMany({where:{warehouseStock:{some:{warehouseGuid:CONCEPT_GUID}}},select:{id:true,stock:true,wholesaleStock:true,categoryGuid:true,categoryGuid1C:true,categoryCMegaRef:true,warehouseStock:{select:{warehouseGuid:true,qty:true}}}})
-          let values=[]
-          for(const p of rows){
-           const split=p.warehouseStock.map(x=>({guid:x.warehouseGuid,qty:x.qty}))
-           const stock=Math.min(Math.max(0,p.stock||0),offerTotalStock({},split))
-           const wholesale=Math.min(stock,p.wholesaleStock||0,wholesaleAvailable(stock,split,undefined,shopReserve(p,categories,policy)))
-           if(stock!==p.stock||wholesale!==p.wholesaleStock)values.push(Prisma.sql`(${p.id}::integer,${stock}::float8,${wholesale}::float8,${p.stock}::float8,${p.wholesaleStock}::float8)`)
+          cp scripts/catalog-visibility.js "$HOME/concept-sync/"
+          cat > "$HOME/concept-sync/full.mjs" <<'CODE'
+          import fs from 'node:fs'
+          import crypto from 'node:crypto'
+          import {PrismaClient} from '@prisma/client'
+          import {withPriceImportLock} from './price-import-lock.js'
+          import {databasePoolUrl} from './database-pool.js'
+          const db=new PrismaClient({datasourceUrl:databasePoolUrl(process.env.DATABASE_URL,'import')})
+          const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
+          const valid=b=>/^(\d{8}|\d{13})$/.test(b)&&[...b].reverse().reduce((s,c,i)=>s+Number(c)*(i%2?3:1),0)%10===0
+          async function run(){
+           const {readHiddenBrands,brandVisibilityWhere,ANGIOPHARM_ID}=await import('./catalog-visibility.js')
+           const hidden=await readHiddenBrands(db)
+           const items=await db.product.findMany({where:{hidden:false,AND:[brandVisibilityWhere(hidden.filter(x=>x!==ANGIOPHARM_ID))]},orderBy:{guid:'asc'},select:{guid:true,article:true,name:true,brand:{select:{name:true}},barcode:true,barcodes:true,prices:true,warehouseStock:{where:{warehouseGuid:id},select:{qty:true}}}})
+           const rows=items.map(product=>({product,productGuid:product.guid,qty:product.warehouseStock[0]?.qty||0}))
+           const uses=new Map(),products=[],full=[],stock={},excluded=[]
+           const codes=rows.map(({product:p})=>{
+           const all=[...new Set([p.barcode,...p.barcodes.filter(b=>!b.unitRef||/^шт/i.test(b.unitName)).map(b=>b.barcode)].filter(Boolean).map(b=>b.trim()).map(b=>b.length===12?'0'+b:b).filter(valid))]
+           for(const b of all)uses.set(b,(uses.get(b)||0)+1)
+           return all
+           })
+           const clean=v=>String(v||'').replace(/[<>]/g,'').trim()
+           for(const [i,{product:p,qty,productGuid}] of rows.entries()){
+           const b=codes[i].find(v=>uses.get(v)===1)
+           const price=t=>p.prices.find(x=>x.priceType===t)?.price
+           const retail=price('retail'),discount=price('discount')
+           const issue=!b?'Проверьте штрихкод в 1С':!(retail>0&&discount>0)?'Не заполнены цены в 1С':''
+           full.push([clean(p.name)||'Без названия',clean(p.brand?.name),retail||0,discount||0,b||'ref-'+productGuid,qty,clean(p.article),issue])
+           if(!b||!(retail>0&&discount>0)||!clean(p.name)){excluded.push({productGuid,reason:!b?'barcode':retail>0?'card':'retail'});continue}
+           products.push([clean(p.name),clean(p.brand?.name),retail,discount,b]);stock[b]=qty
+           }
+           const version=crypto.createHash('sha256').update(JSON.stringify(full)).digest('hex')
+           const dest='/opt/concept-seller/inventory.json'
+           const old=fs.existsSync(dest)?JSON.parse(fs.readFileSync(dest)):null
+           console.log('CATALOG',JSON.stringify({rows:rows.length,products:products.length,excluded:excluded.length,qty:Object.values(stock).reduce((a,b)=>a+b,0)}))
+           console.log('STATS',JSON.stringify({bytes:JSON.stringify(products).length,barcode:excluded.filter(x=>x.reason==='barcode').length,card:excluded.filter(x=>x.reason==='card').length,retail:excluded.filter(x=>x.reason==='retail').length}));if(process.env.CHECK_ONLY)return;
+           if(products.length<Math.max(1,(old?.products.length||rows.length)*0.7))throw Error('Incomplete inventory')
+           if(old?.version===version)return
+           fs.writeFileSync(dest+'.tmp',JSON.stringify({full,products,stock,version,time:new Date().toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}),{mode:0o644})
+           fs.renameSync(dest+'.tmp',dest)
+           fs.writeFileSync('/opt/concept-seller/excluded.json',JSON.stringify(excluded),{mode:0o600})
           }
-          let changed=0
-          if(values.length)changed=await db.$executeRaw`UPDATE "Product" p SET stock=v.stock,"wholesaleStock"=v.w FROM (VALUES ${Prisma.join(values)}) v(id,stock,w,old,oldw) WHERE p.id=v.id AND p.stock=v.old AND p."wholesaleStock"=v.oldw`
-          const bad=await db.$queryRaw`SELECT count(*)::int AS excess FROM "Product" p WHERE EXISTS (SELECT 1 FROM "ProductWarehouseStock" w WHERE w."productGuid"=p.guid AND w."warehouseGuid"=${CONCEPT_GUID}) AND GREATEST(p.stock,p."wholesaleStock")>COALESCE((SELECT sum(w.qty) FROM "ProductWarehouseStock" w WHERE w."productGuid"=p.guid AND w."warehouseGuid"<>${CONCEPT_GUID}),0)`
-          console.log('REPORT checked,changed,excess',rows.length,changed,bad[0].excess)
-          })
-          await db.$disconnect()
-          JS
-          node --env-file=.env "$HOME/concept-sync/catalog.mjs"
-          curl -sS -o /dev/null -w 'catalog %{http_code}' 'https://kosmetichka-opt.ru/api/catalog/products?lite=1'
-          if [ ! -e /var/concept-build.swap ]; then
-           (umask 077; dd if=/dev/zero of=/var/concept-build.swap bs=1M count=2048 status=none)
-           mkswap /var/concept-build.swap >/dev/null
-           swapon /var/concept-build.swap
-          fi
-          free -m
+          try{await withPriceImportLock(run)}finally{await db.$disconnect()}
+          
+          CODE
+          CHECK_ONLY=1 node --env-file=.env "$HOME/concept-sync/full.mjs"
+          node --env-file=.env "$HOME/concept-sync/full.mjs"
+          cp "$HOME/concept-sync/full.mjs" "$HOME/concept-sync/catalog.new"
+          mv "$HOME/concept-sync/catalog.new" "$HOME/concept-sync/catalog.mjs"
+          cd /opt/concept-seller
+          cp server.cjs before-full.cjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('server.cjs')
+          s=p.read_text()
+          a="catalog:b.version===catalog.version?null:catalog"
+          assert a in s
+          s=s.replace(a,"""catalog:b.version===(b.fullCatalog?'full-':'')+catalog.version?null:(b.fullCatalog?
+           {products:catalog.full,time:catalog.time,version:'full-'+catalog.version}:
+           {products:catalog.products,time:catalog.time,version:catalog.version})""")
+          p.write_text(s)
+          PY
+          node --check server.cjs
+          systemctl restart concept-seller
+          sleep 2
+          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp before-full.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
           SCRIPT
