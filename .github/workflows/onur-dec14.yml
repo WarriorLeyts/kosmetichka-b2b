@@ -20,7 +20,7 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Read-only store exchange inspection
+      - name: Concept account integration
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
@@ -28,21 +28,13 @@ jobs:
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           set -eu
-          cd /opt/concept-seller
-          python3 - <<'PY'
-          from pathlib import Path
-          s=Path('server.cjs').read_text()
-          a='let next={...orders,[o.id]:{id:o.id,name:o.name'
-          assert s.count(a)==1
-          s=s.replace(a,'''const number=old?old.number:Object.values(orders).reduce((max,row)=>Math.max(max,row.number||0),0)+1
-           let next={...orders,[o.id]:{id:o.id,number,name:o.name''')
-          Path('number.cjs').write_text(s)
-          PY
-          node --check number.cjs
-          cp -p server.cjs before-numbers.cjs
-          chmod --reference=server.cjs number.cjs
-          mv number.cjs server.cjs
-          systemctl restart concept-seller
-          sleep 2
-          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp -p before-numbers.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
+          cd ~/kosmetichka-b2b
+          node --env-file=.env --input-type=module <<'JS'
+          import {PrismaClient} from '@prisma/client'
+          const db=new PrismaClient()
+          console.log('ACCOUNT',await db.user.count({where:{OR:[{login:{equals:'concept',mode:'insensitive'}},{role:'concept'}]}}))
+          await db.$disconnect()
+          JS
+          swapon --show=SIZE
+          grep -E 'proxy_pass http://(localhost|127)' /etc/nginx/sites-enabled/kosmetichka-opt.ru |head -3 || true
           SCRIPT
