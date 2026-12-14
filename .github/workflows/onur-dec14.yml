@@ -28,11 +28,52 @@ jobs:
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           set -eu
-          cd /opt/concept-seller
-          grep -E 'STAFF_HASH|send\(200,\{owner' server.cjs |cut -c1-100
-          grep -hE 'proxy_pass http://(localhost|127)' /etc/nginx/sites-enabled/* |sed -nE 's#.*(localhost|127.0.0.1):([0-9]+).*#\2#p' |sort -u
-          curl -s -o /dev/null -w 'local %{http_code}\n' -H 'Host: kosmetichka-opt.ru' http://127.0.0.1:3000/api/team/users || true
           cd ~/kosmetichka-b2b
-          test -f .env
-          grep -q '^STAFF_HASH=' /opt/concept-seller/access
+          test "$(curl -s -o /dev/null -w '%{http_code}' --resolve kosmetichka-opt.ru:443:127.0.0.1 -X POST https://kosmetichka-opt.ru/api/team/concept-session)" = 401
+          node --env-file=.env --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import {PrismaClient} from '@prisma/client'
+          const db=new PrismaClient()
+          const digest=fs.readFileSync('/opt/concept-seller/access','utf8').match(/^STAFF_HASH=([a-f0-9]{64})$/m)?.[1]
+          if(!digest)throw Error('Missing seller credential')
+          const existing=await db.user.findFirst({where:{role:'concept'}})
+          if(!existing)await db.user.create({data:{login:'concept',role:'concept',name:'Концепт',password:'legacy:'+digest}})
+          console.log('store count',await db.user.count({where:{role:'concept'}}))
+          await db.$disconnect()
+          JS
+          cd /opt/concept-seller
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('server.cjs').read_text()
+          a='if(!owner&&digest!==process.env.STAFF_HASH)return send(401)'
+          assert a in s
+          s=s.replace(a,"""let storeName
+           if(!owner){
+            if(digest!==process.env.STAFF_HASH&&!/^cs-[a-f0-9]{64}$/.test(secret))return send(401)
+            const auth=await new Promise(resolve=>{
+              const host='kosmetichka-opt.ru'
+              const call=require('node:https').request({host:'127.0.0.1',servername:host,headers:{Host:host,'X-Concept':secret},path:'/api/team/concept-session',method:'POST',timeout:8500},r=>{
+                let body=''
+                r.setEncoding('utf8')
+                r.on('data',v=>body+=v)
+                r.on('error',()=>resolve(null))
+                r.on('end',()=>{try{resolve(r.statusCode===401?false:r.statusCode===200?JSON.parse(body):null)}catch{resolve(null)}})
+              })
+              call.on('timeout',()=>call.destroy())
+              call.on('error',()=>resolve(null))
+              call.end()
+            })
+            if(auth===false)return send(401)
+            if(!auth?.name)return send(503)
+            storeName=auth.name
+           }""").replace('send(200,{owner,conflicts','send(200,{owner,storeName,conflicts')
+          Path('account.cjs').write_text(s)
+          PY
+          node --check account.cjs
+          cp -p server.cjs before-account.cjs
+          chmod --reference=server.cjs account.cjs
+          mv account.cjs server.cjs
+          systemctl restart concept-seller
+          sleep 2
+          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp -p before-account.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
           SCRIPT
