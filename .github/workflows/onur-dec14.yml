@@ -33,12 +33,20 @@ jobs:
           const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
           async function main(){
           let dir=path.join(process.env.DATA_DIR||'data','1c')
-          console.log('REPORT files',fs.readdirSync(dir).filter(x=>/xml|onur|онур|concept|csv/i.test(x)).slice(0,20))
+          
           let xml=fs.readFileSync(path.join(dir,'offers.xml'),'utf8')
           console.log('REPORT xml',fs.statSync(path.join(dir,'offers.xml')).mtime,xml.split(id).length-1,xml.split('<Предложение>').length-1)
           let c='/var/lib/concept-seller/catalog'
           console.log('REPORT concept',fs.existsSync(c)?JSON.parse(fs.readFileSync(c)).products.length:0)
-          let rows=await db.productWarehouseStock.findMany({where:{warehouseGuid:id},include:{product:{select:{stock:true,wholesaleStock:true,prices:true,barcode:true,barcodes:true,warehouseStock:true}}}})
+          let rows=await db.productWarehouseStock.findMany({where:{warehouseGuid:id},include:{product:{select:{stock:true,wholesaleStock:true,prices:true,name:true,barcode:true,barcodes:true,warehouseStock:true}}}})
+          let valid=b=>/^(\d{8}|\d{13})$/.test(b)&&[...b].reverse().reduce((s,c,i)=>s+Number(c)*(i%2?3:1),0)%10===0
+          let codes=rows.map(({product:p})=>[p.barcode,...p.barcodes.filter(b=>!b.unitRef||/^шт/i.test(b.unitName)).map(b=>b.barcode)].find(b=>b&&valid(b)))
+          console.log("REPORT ean",codes.filter(Boolean).length,new Set(codes.filter(Boolean)).size,rows.filter(r=>r.product.prices.filter(p=>['retail','discount'].includes(p.priceType)&&p.price>0).length!==2).length)
+          console.log("REPORT totals",rows.filter(({product:p})=>p.stock===p.warehouseStock.reduce((a,x)=>a+x.qty,0)).length)
+          const {odataGet}=await import('./scripts/onec-odata.js')
+          let balances=await odataGet('AccumulationRegister_ЗапасыНаСкладах/Balance',{$filter:"СтруктурнаяЕдиница_Key eq guid'"+id+"'"})
+          let positive=balances.filter(x=>x.КоличествоBalance>0);let ids=new Set(rows.map(r=>r.productGuid))
+          console.log("REPORT 1c",positive.length,positive.filter(x=>!ids.has(x.Номенклатура_Key)).length)
           let n=0,miss=0,other=0,qty=0
           for(let {product:p,qty:q} of rows){qty+=q;if(!p.barcode&&!p.barcodes.length)n++;if(!['retail','discount'].every(t=>p.prices.some(v=>v.priceType===t&&v.price>0)))miss++;if(p.stock>p.warehouseStock.filter(x=>x.warehouseGuid!==id).reduce((a,x)=>a+x.qty,0))other++}
           console.log('REPORT db',JSON.stringify({rows:rows.length,qty,n,miss,other}))
