@@ -31,5 +31,5 @@ jobs:
           cd /opt/concept-seller
           node -e 'const d=require("./inventory.json");console.log("COUNT",d.full.length,d.time)'
           grep 'catalog.*version\|o.date' server.cjs|cut -c1-470
-          for f in /var/log/nginx/*access*.log; do tail -50000 "$f" |awk '/POST \/concept\/sync/{s[$9]++;t[$9]=$4; if(/iPhone/)i[$9]++} END{for(k in s)print k,s[k],i[k],t[k]}'; done
+          for f in /var/log/nginx/*access*.log; do tail -15000 "$f" |awk '/POST \/concept\/sync/{s[$8]++;t[$8]=$3; if(/iPhone/)i[$8]++} END{for(k in s)print k,s[k],i[k],t[k]}'; done
           SCRIPT
