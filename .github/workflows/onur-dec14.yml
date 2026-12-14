@@ -28,71 +28,31 @@ jobs:
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           set -eu
-          cd ~/kosmetichka-b2b
-          cp scripts/catalog-visibility.js "$HOME/concept-sync/"
-          cat > "$HOME/concept-sync/full.mjs" <<'CODE'
-          import fs from 'node:fs'
-          import crypto from 'node:crypto'
-          import {PrismaClient} from '@prisma/client'
-          import {withPriceImportLock} from './price-import-lock.js'
-          import {databasePoolUrl} from './database-pool.js'
-          const db=new PrismaClient({datasourceUrl:databasePoolUrl(process.env.DATABASE_URL,'import')})
-          const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          const valid=b=>/^(\d{8}|\d{13})$/.test(b)&&[...b].reverse().reduce((s,c,i)=>s+Number(c)*(i%2?3:1),0)%10===0
-          async function run(){
-           const {readHiddenBrands,brandVisibilityWhere,ANGIOPHARM_ID}=await import('./catalog-visibility.js')
-           const hidden=await readHiddenBrands(db)
-           const items=await db.product.findMany({where:{hidden:false,AND:[brandVisibilityWhere(hidden.filter(x=>x!==ANGIOPHARM_ID))]},orderBy:{guid:'asc'},select:{guid:true,article:true,name:true,brand:{select:{name:true}},barcode:true,barcodes:true,prices:true,warehouseStock:{where:{warehouseGuid:id},select:{qty:true}}}})
-           const rows=items.map(product=>({product,productGuid:product.guid,qty:product.warehouseStock[0]?.qty||0}))
-           const uses=new Map(),products=[],full=[],stock={},excluded=[]
-           const codes=rows.map(({product:p})=>{
-           const all=[...new Set([p.barcode,...p.barcodes.filter(b=>!b.unitRef||/^шт/i.test(b.unitName)).map(b=>b.barcode)].filter(Boolean).map(b=>b.trim()).map(b=>b.length===12?'0'+b:b).filter(valid))]
-           for(const b of all)uses.set(b,(uses.get(b)||0)+1)
-           return all
-           })
-           const clean=v=>String(v||'').replace(/[<>]/g,'').trim()
-           for(const [i,{product:p,qty,productGuid}] of rows.entries()){
-           const b=codes[i].find(v=>uses.get(v)===1)
-           const price=t=>p.prices.find(x=>x.priceType===t)?.price
-           const retail=price('retail'),discount=price('discount')
-           const issue=!b?'Проверьте штрихкод в 1С':!(retail>0&&discount>0)?'Не заполнены цены в 1С':''
-           full.push([clean(p.name)||'Без названия',clean(p.brand?.name),retail||0,discount||0,b||'ref-'+productGuid,qty,clean(p.article),issue])
-           if(!b||!(retail>0&&discount>0)||!clean(p.name)){excluded.push({productGuid,reason:!b?'barcode':retail>0?'card':'retail'});continue}
-           products.push([clean(p.name),clean(p.brand?.name),retail,discount,b]);stock[b]=qty
-           }
-           const version=crypto.createHash('sha256').update(JSON.stringify(full)).digest('hex')
-           const dest='/opt/concept-seller/inventory.json'
-           const old=fs.existsSync(dest)?JSON.parse(fs.readFileSync(dest)):null
-           console.log('CATALOG',JSON.stringify({rows:rows.length,products:products.length,excluded:excluded.length,qty:Object.values(stock).reduce((a,b)=>a+b,0)}))
-           console.log('STATS',JSON.stringify({bytes:JSON.stringify(products).length,barcode:excluded.filter(x=>x.reason==='barcode').length,card:excluded.filter(x=>x.reason==='card').length,retail:excluded.filter(x=>x.reason==='retail').length}));if(process.env.CHECK_ONLY)return;
-           if(products.length<Math.max(1,(old?.products.length||rows.length)*0.7))throw Error('Incomplete inventory')
-           if(old?.version===version)return
-           fs.writeFileSync(dest+'.tmp',JSON.stringify({full,products,stock,version,time:new Date().toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}),{mode:0o644})
-           fs.renameSync(dest+'.tmp',dest)
-           fs.writeFileSync('/opt/concept-seller/excluded.json',JSON.stringify(excluded),{mode:0o600})
-          }
-          try{await withPriceImportLock(run)}finally{await db.$disconnect()}
-          
-          CODE
-          CHECK_ONLY=1 node --env-file=.env "$HOME/concept-sync/full.mjs"
-          node --env-file=.env "$HOME/concept-sync/full.mjs"
-          cp "$HOME/concept-sync/full.mjs" "$HOME/concept-sync/catalog.new"
-          mv "$HOME/concept-sync/catalog.new" "$HOME/concept-sync/catalog.mjs"
           cd /opt/concept-seller
-          cp server.cjs before-full.cjs
+          grep -q 'b.fullCatalog' server.cjs
           python3 - <<'PY'
           from pathlib import Path
           p=Path('server.cjs')
           s=p.read_text()
-          a="catalog:b.version===catalog.version?null:catalog"
-          assert a in s
-          s=s.replace(a,"""catalog:b.version===(b.fullCatalog?'full-':'')+catalog.version?null:(b.fullCatalog?
-           {products:catalog.full,time:catalog.time,version:'full-'+catalog.version}:
-           {products:catalog.products,time:catalog.time,version:catalog.version})""")
-          p.write_text(s)
+          v=next(l for l in s.splitlines() if l.startswith('const valid='))
+          new=v.replace('const valid=', 'const validLine=').replace('n>0','n>=0').replace(r'\d{13}',r'\d{13}|ref-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+          assert 'n>=0' in new and 'ref-' in new and 'l=>valid(l.d)' in s and 'orders:Object.values(orders).sort' in s
+          s=s.replace(v,v+'\n'+new).replace('l=>valid(l.d)','l=>(b.allowIncomplete===true?validLine:valid)(l.d)').replace('orders:Object.values(orders).sort','orders:Object.values(orders).filter(o=>b.allowIncomplete===true||o.lines.every(l=>valid(l.d))).sort')
+          Path('allow.cjs').write_text(s)
           PY
-          node --check server.cjs
+          node --check allow.cjs
+          node <<'JS'
+          const fs=require('fs')
+          const valid=new Function(fs.readFileSync('allow.cjs','utf8').split('\n').find(l=>l.startsWith('const validLine='))+';return validLine')()
+          const products=JSON.parse(fs.readFileSync('inventory.json')).full
+          if(!products.every(x=>valid(x.slice(0,5)))) throw Error('Bad rows')
+          console.log('Verified',products.length)
+          JS
+          cp -p server.cjs before-allow.cjs
+          chmod --reference=server.cjs allow.cjs
+          mv allow.cjs server.cjs
           systemctl restart concept-seller
           sleep 2
-          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp before-full.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
+          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp -p before-allow.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
+          echo 'Concept ready'
           SCRIPT
