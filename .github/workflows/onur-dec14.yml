@@ -36,9 +36,18 @@ jobs:
           const db=new PrismaClient()
           const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
           const p=await db.product.findFirstOrThrow({where:{article:'ЦБ000012390'},select:{guid:true,barcode:true,article:true,name:true,warehouseStock:{select:{warehouse:{select:{name:true}},qty:true,updatedAt:true,warehouseGuid:true}}}})
-          const units=await odataGet("Catalog_СтруктурныеЕдиницы",{$select:"Ref_Key,Description,DeletionMark"})
-          const rows=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance",{$filter:"Номенклатура_Key eq guid'"+p.guid+"'"})
-          const report=[new Date(),p,units.filter(u=>u.Ref_Key===id||/онур|концепт/i.test(u.Description)),rows.filter(r=>r.Номенклатура_Key===p.guid).map(r=>[units.find(u=>u.Ref_Key===r.СтруктурнаяЕдиница_Key)?.Description,r.КоличествоBalance,r.СтруктурнаяЕдиница_Key===id]),Object.keys(rows[0]||{})]
+          import fs from 'node:fs'
+          import {XMLParser} from 'fast-xml-parser'
+          import {offerWarehouseStock} from './scripts/onec-helpers.js'
+          const file=(process.env.DATA_DIR||'data')+'/1c/offers.xml'
+          const xml=fs.readFileSync(file,'utf8')
+          const rows=xml.match(/<Предложение>[\s\S]*?<\/Предложение>/g)||[]
+          const offer=rows.find(x=>x.includes(p.guid))
+          const split=offer?offerWarehouseStock(new XMLParser({ignoreAttributes:false,attributeNamePrefix:''}).parse(offer).Предложение):null
+          const filter="Номенклатура_Key eq guid'"+p.guid+"' and СтруктурнаяЕдиница_Key eq guid'"+id+"'"
+          const stock=await odataGet('AccumulationRegister_ЗапасыНаСкладах/Balance',{$filter:filter})
+          const changes=await odataGet('AccumulationRegister_ЗапасыНаСкладах',{$filter:filter+" and Period ge datetime'2026-12-12T00:00:00'",$select:'Period,RecordType,Количество,Active,Recorder_Type',$top:25}).catch(()=>null)
+          const report=[new Date(),fs.statSync(file).mtime,rows.length,split?.filter(x=>x.guid===id),stock.map(x=>[x.КоличествоBalance,x.КоличествоИнтBalance]),changes,xml.match(/ДатаФормирования="(.*?)"/)?.[1]]
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
