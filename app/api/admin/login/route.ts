@@ -1,3 +1,4 @@
+import { conceptSession, legacyPassword } from "@/lib/conceptAccount";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
@@ -40,7 +41,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const isValid = await bcrypt.compare(password, user.password);
+  const isValid = user.role === "concept" && user.password.startsWith("legacy:")
+    ? legacyPassword(user.password, password) : await bcrypt.compare(password, user.password);
 
   if (!isValid) {
     return NextResponse.json(
@@ -51,6 +53,9 @@ export async function POST(request: Request) {
 
   await clearLoginLimits("admin", ip, login); // успешный вход — сбрасываем счётчики этого IP и аккаунта
 
+  if (user.role === "concept") {
+    return NextResponse.json({success:true,role:"concept",storeKey:conceptSession(user)}, {headers:{"Cache-Control":"no-store"}});
+  }
   const token = await createToken({
     id: user.id,
     email: user.login,
