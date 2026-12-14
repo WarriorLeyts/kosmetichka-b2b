@@ -27,23 +27,12 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          set -eu
-          cd /opt/concept-seller
-          python3 - <<'PY'
-          from pathlib import Path
-          s=Path('server.cjs').read_text()
-          a="let next={...orders,[o.id]:{id:o.id,number,name:o.name"
-          assert s.count(a)==1
-          s=s.replace(a,"""if(o.paymentMethod!==undefined&&!['cash','terminal'].includes(o.paymentMethod))return send(400)
-           const paymentMethod=o.status==='done'?(old?.paid?old.paymentMethod:o.paymentMethod??old?.paymentMethod):undefined
-           let next={...orders,[o.id]:{id:o.id,number,paymentMethod,name:o.name""")
-          Path('pay.cjs').write_text(s)
-          PY
-          node --check pay.cjs
-          cp -p server.cjs before-payment.cjs
-          chmod --reference=server.cjs pay.cjs
-          mv pay.cjs server.cjs
-          systemctl restart concept-seller
-          sleep 2
-          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp -p before-payment.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
+          cd ~/kosmetichka-b2b
+          node --env-file=.env --input-type=module <<'JS'
+          import {PrismaClient} from '@prisma/client'
+          const db=new PrismaClient()
+          const users=await db.user.findMany({where:{OR:[{role:'concept'},{login:{equals:'concept',mode:'insensitive'}},{name:'Концепт'}]},select:{role:true,login:true,oneCGroup:true,_count:{select:{assignedOrders:true}}}})
+          console.log('STATUS',JSON.stringify(users.map(x=>[x.role,x.login==='concept',!!x.oneCGroup,x._count.assignedOrders])))
+          await db.$disconnect()
+          JS
           SCRIPT
