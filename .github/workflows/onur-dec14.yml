@@ -27,12 +27,9 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {PrismaClient} from '@prisma/client'
-          const db=new PrismaClient()
-          const users=await db.user.findMany({where:{OR:[{role:'concept'},{login:{equals:'concept',mode:'insensitive'}},{name:'Концепт'}]},select:{role:true,login:true,oneCGroup:true,_count:{select:{assignedOrders:true}}}})
-          console.log('STATUS',JSON.stringify(users.map(x=>[x.role,x.login==='concept',!!x.oneCGroup,x._count.assignedOrders])))
-          await db.$disconnect()
-          JS
+          set -eu
+          cd /opt/concept-seller
+          node -e 'const d=require("./inventory.json");console.log("COUNT",d.full.length,d.time)'
+          grep 'catalog.*version\|o.date' server.cjs|cut -c1-470
+          for f in /var/log/nginx/*access*.log; do tail -50000 "$f" |awk '/POST \/concept\/sync/{s[$9]++;t[$9]=$4; if(/iPhone/)i[$9]++} END{for(k in s)print k,s[k],i[k],t[k]}'; done
           SCRIPT
