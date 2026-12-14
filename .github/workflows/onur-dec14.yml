@@ -27,29 +27,50 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
+          set -eu
           cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {odataGet} from './scripts/onec-odata.js'
-          import {PrismaClient} from '@prisma/client'
+          cp scripts/catalog-visibility.js "$HOME/concept-sync/"
+          cat > "$HOME/concept-sync/full.mjs" <<'CODE'
+          import fs from 'node:fs'
           import crypto from 'node:crypto'
-          import zlib from 'node:zlib'
-          const db=new PrismaClient()
+          import {PrismaClient} from '@prisma/client'
+          import {withPriceImportLock} from './price-import-lock.js'
+          import {databasePoolUrl} from './database-pool.js'
+          const db=new PrismaClient({datasourceUrl:databasePoolUrl(process.env.DATABASE_URL,'import')})
           const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          let rows=await db.productWarehouseStock.findMany({where:{warehouseGuid:id},select:{productGuid:true}})
-          let ids=new Set(rows.map(r=>r.productGuid))
-          let balances=await odataGet('AccumulationRegister_ЗапасыНаСкладах/Balance',{$filter:"СтруктурнаяЕдиница_Key eq guid'"+id+"'"})
-          let missing=balances.filter(x=>x.КоличествоBalance>0&&!ids.has(x.Номенклатура_Key))
-          let existing=new Set((await db.product.findMany({where:{guid:{in:missing.map(x=>x.Номенклатура_Key)}},select:{guid:true}})).map(p=>p.guid))
-          let names=new Map()
-          for(let i=0;i<missing.length;i+=15){
-           const r=await odataGet('Catalog_Номенклатура',{$select:'Ref_Key,Description,Code,DeletionMark',$filter:missing.slice(i,i+15).map(x=>"Ref_Key eq guid'"+x.Номенклатура_Key+"'").join(' or ')})
-           for(let p of r)names.set(p.Ref_Key,p)
+          const valid=b=>/^(\d{8}|\d{13})$/.test(b)&&[...b].reverse().reduce((s,c,i)=>s+Number(c)*(i%2?3:1),0)%10===0
+          async function run(){
+           const {readHiddenBrands,brandVisibilityWhere,ANGIOPHARM_ID}=await import('./catalog-visibility.js')
+           const hidden=await readHiddenBrands(db)
+           const items=await db.product.findMany({where:{hidden:false,AND:[brandVisibilityWhere(hidden.filter(x=>x!==ANGIOPHARM_ID))]},orderBy:{guid:'asc'},select:{guid:true,name:true,brand:{select:{name:true}},barcode:true,barcodes:true,prices:true,warehouseStock:{where:{warehouseGuid:id},select:{qty:true}}}})
+           const rows=items.map(product=>({product,productGuid:product.guid,qty:product.warehouseStock[0]?.qty||0}))
+           const uses=new Map(),products=[],stock={},excluded=[]
+           const codes=rows.map(({product:p})=>{
+           const all=[...new Set([p.barcode,...p.barcodes.filter(b=>!b.unitRef||/^шт/i.test(b.unitName)).map(b=>b.barcode)].filter(Boolean).map(b=>b.trim()).map(b=>b.length===12?'0'+b:b).filter(valid))]
+           for(const b of all)uses.set(b,(uses.get(b)||0)+1)
+           return all
+           })
+           const clean=v=>String(v||'').replace(/[<>]/g,'').trim()
+           for(const [i,{product:p,qty,productGuid}] of rows.entries()){
+           const b=codes[i].find(v=>uses.get(v)===1)
+           const price=t=>p.prices.find(x=>x.priceType===t)?.price
+           const retail=price('retail'),discount=price('discount')
+           if(!b||!(retail>0&&discount>0)||!clean(p.name)){excluded.push({productGuid,reason:!b?'barcode':retail>0?'card':'retail'});continue}
+           products.push([clean(p.name),clean(p.brand?.name),retail,discount,b]);stock[b]=qty
+           }
+           const version=crypto.createHash('sha256').update(JSON.stringify([products,stock])).digest('hex')
+           const dest='/opt/concept-seller/inventory.json'
+           const old=fs.existsSync(dest)?JSON.parse(fs.readFileSync(dest)):null
+           console.log('CATALOG',JSON.stringify({rows:rows.length,products:products.length,excluded:excluded.length,qty:Object.values(stock).reduce((a,b)=>a+b,0)}))
+           console.log('STATS',JSON.stringify({bytes:JSON.stringify(products).length,barcode:excluded.filter(x=>x.reason==='barcode').length,card:excluded.filter(x=>x.reason==='card').length,retail:excluded.filter(x=>x.reason==='retail').length}));if(process.env.CHECK_ONLY)return;
+           if(products.length<Math.max(1,(old?.products.length||rows.length)*0.7))throw Error('Incomplete inventory')
+           if(old?.version===version)return
+           fs.writeFileSync(dest+'.tmp',JSON.stringify({products,stock,version,time:new Date().toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})}),{mode:0o644})
+           fs.renameSync(dest+'.tmp',dest)
+           fs.writeFileSync('/opt/concept-seller/excluded.json',JSON.stringify(excluded),{mode:0o600})
           }
-          const report=missing.map(x=>{let id=x.Номенклатура_Key;let p=names.get(id);return [p?.Code,p?.Description,x.КоличествоBalance,p?.DeletionMark?'Помечен на удаление':existing.has(id)?'Нет остатка по складу':'Нет карточки на сайте',id]})
-          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
-          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
-          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
-          console.log('REPORT count',report.length,names.size)
-          await db.$disconnect()
-          JS
+          try{await withPriceImportLock(run)}finally{await db.$disconnect()}
+          
+          CODE
+          CHECK_ONLY=1 node --env-file=.env "$HOME/concept-sync/full.mjs"
           SCRIPT
