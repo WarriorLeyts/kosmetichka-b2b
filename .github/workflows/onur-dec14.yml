@@ -27,24 +27,22 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {odataGet} from './scripts/onec-odata.js'
-          import {PrismaClient} from '@prisma/client'
-          import crypto from 'node:crypto'
-          import zlib from 'node:zlib'
-          const db=new PrismaClient()
-          const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          const p=await db.product.findFirstOrThrow({where:{article:'ЦБ000012390'},select:{guid:true,barcode:true,article:true,name:true,warehouseStock:{select:{warehouse:{select:{name:true}},qty:true,updatedAt:true,warehouseGuid:true}}}})
-          import fs from 'node:fs'
-          import {XMLParser} from 'fast-xml-parser'
-          import {offerWarehouseStock} from './scripts/onec-helpers.js'
-          const rows=await odataGet("AccumulationRegister_Запасы/Balance",{$filter:"Номенклатура_Key eq guid'"+p.guid+"'"})
-          const report=rows.filter(x=>x.СтруктурнаяЕдиница===id).map(x=>Object.fromEntries(Object.entries(x).filter(([k,v])=>!k.startsWith('Сумма')).map(([k,v])=>[k,typeof v==='string'&&v.length===36?v.slice(0,6):v])))
-          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
-          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
-          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
-          console.log('REPORT count',report.length)
-          await db.$disconnect()
-          JS
+          set -eu
+          cd /opt/concept-seller
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path('server.cjs').read_text()
+          a='let next={...orders,[o.id]:{id:o.id,name:o.name'
+          assert s.count(a)==1
+          s=s.replace(a,'''const number=old?old.number:Object.values(orders).reduce((max,row)=>Math.max(max,row.number||0),0)+1
+           let next={...orders,[o.id]:{id:o.id,number,name:o.name''')
+          Path('number.cjs').write_text(s)
+          PY
+          node --check number.cjs
+          cp -p server.cjs before-numbers.cjs
+          chmod --reference=server.cjs number.cjs
+          mv number.cjs server.cjs
+          systemctl restart concept-seller
+          sleep 2
+          if ! curl -fsS http://127.0.0.1:31471/ -o /dev/null; then cp -p before-numbers.cjs server.cjs;systemctl restart concept-seller;exit 1;fi
           SCRIPT
