@@ -27,11 +27,39 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          free -m
-          df -h /
+          set -eu
           cd ~/kosmetichka-b2b
-          git rev-parse --short HEAD
-          grep -nE 'next build|npm run build|NODE_OPTIONS|pm2|git ' ~/deploy.sh | cut -c1-120
-          ps -eo comm,rss --sort=-rss | head
+          node --env-file=.env --input-type=module <<'JS'
+          import {withPriceImportLock} from './scripts/price-import-lock.js'
+          import {CONCEPT_GUID,offerTotalStock,wholesaleAvailable} from './scripts/onec-helpers.js'
+          import {loadCategoryCSettings} from './scripts/category-c-settings.js'
+          import {originalPerfumeCategories,shopReserve} from './scripts/wholesale-stock-policy.js'
+          import {PrismaClient,Prisma} from '@prisma/client'
+          const db=new PrismaClient()
+          await withPriceImportLock(async()=>{
+          const policy=await loadCategoryCSettings(db)
+          const categories=originalPerfumeCategories(await db.category.findMany({select:{guid:true,name:true,parentGuid:true}}))
+          const rows=await db.product.findMany({where:{warehouseStock:{some:{warehouseGuid:CONCEPT_GUID}}},select:{id:true,stock:true,wholesaleStock:true,categoryGuid:true,categoryGuid1C:true,categoryCMegaRef:true,warehouseStock:{select:{warehouseGuid:true,qty:true}}}})
+          let values=[]
+          for(const p of rows){
+           const split=p.warehouseStock.map(x=>({guid:x.warehouseGuid,qty:x.qty}))
+           const stock=Math.min(Math.max(0,p.stock||0),offerTotalStock({},split))
+           const wholesale=Math.min(stock,p.wholesaleStock||0,wholesaleAvailable(stock,split,undefined,shopReserve(p,categories,policy)))
+           if(stock!==p.stock||wholesale!==p.wholesaleStock)values.push(Prisma.sql`(${p.id}::integer,${stock}::float8,${wholesale}::float8,${p.stock}::float8,${p.wholesaleStock}::float8)`)
+          }
+          let changed=0
+          if(values.length)changed=await db.$executeRaw`UPDATE "Product" p SET stock=v.stock,"wholesaleStock"=v.w FROM (VALUES ${Prisma.join(values)}) v(id,stock,w,old,oldw) WHERE p.id=v.id AND p.stock=v.old AND p."wholesaleStock"=v.oldw`
+          const bad=await db.$queryRaw`SELECT count(*)::int AS excess FROM "Product" p WHERE EXISTS (SELECT 1 FROM "ProductWarehouseStock" w WHERE w."productGuid"=p.guid AND w."warehouseGuid"=${CONCEPT_GUID}) AND GREATEST(p.stock,p."wholesaleStock")>COALESCE((SELECT sum(w.qty) FROM "ProductWarehouseStock" w WHERE w."productGuid"=p.guid AND w."warehouseGuid"<>${CONCEPT_GUID}),0)`
+          console.log('REPORT checked,changed,excess',rows.length,changed,bad[0].excess)
+          })
+          await db.$disconnect()
+          JS
+          node --env-file=.env "$HOME/concept-sync/catalog.mjs"
           curl -sS -o /dev/null -w 'catalog %{http_code}' 'https://kosmetichka-opt.ru/api/catalog/products?lite=1'
+          if [ ! -e /var/concept-build.swap ]; then
+           (umask 077; dd if=/dev/zero of=/var/concept-build.swap bs=1M count=2048 status=none)
+           mkswap /var/concept-build.swap >/dev/null
+           swapon /var/concept-build.swap
+          fi
+          free -m
           SCRIPT
