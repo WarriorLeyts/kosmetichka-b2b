@@ -1,0 +1,48 @@
+name: Onur inventory
+on:
+  push:
+    branches: [ops/onur-dec14-check]
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          test -n "$KEY" && test -n "$HOST"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Read-only store exchange inspection
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
+          cd ~/kosmetichka-b2b
+          node --env-file=.env <<'JS'
+          const fs=require('fs'),path=require('path'),db=new(require('@prisma/client').PrismaClient)()
+          const id='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
+          async function main(){
+          let dir=path.join(process.env.DATA_DIR||'data','1c')
+          console.log('REPORT files',fs.readdirSync(dir).filter(x=>/xml|onur|онур|concept|csv/i.test(x)).slice(0,20))
+          let xml=fs.readFileSync(path.join(dir,'offers.xml'),'utf8')
+          console.log('REPORT xml',fs.statSync(path.join(dir,'offers.xml')).mtime,xml.split(id).length-1,xml.split('<Предложение>').length-1)
+          let c='/var/lib/concept-seller/catalog'
+          console.log('REPORT concept',fs.existsSync(c)?JSON.parse(fs.readFileSync(c)).products.length:0)
+          let rows=await db.productWarehouseStock.findMany({where:{warehouseGuid:id},include:{product:{select:{stock:true,wholesaleStock:true,prices:true,barcode:true,barcodes:true,warehouseStock:true}}}})
+          let n=0,miss=0,other=0,qty=0
+          for(let {product:p,qty:q} of rows){qty+=q;if(!p.barcode&&!p.barcodes.length)n++;if(!['retail','discount'].every(t=>p.prices.some(v=>v.priceType===t&&v.price>0)))miss++;if(p.stock>p.warehouseStock.filter(x=>x.warehouseGuid!==id).reduce((a,x)=>a+x.qty,0))other++}
+          console.log('REPORT db',JSON.stringify({rows:rows.length,qty,n,miss,other}))
+          }
+          main().finally(()=>db.$disconnect())
+          JS
+          SCRIPT
