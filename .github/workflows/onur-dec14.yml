@@ -46,8 +46,13 @@ jobs:
           const split=offer?offerWarehouseStock(new XMLParser({ignoreAttributes:false,attributeNamePrefix:''}).parse(offer).Предложение):null
           const filter="Номенклатура_Key eq guid'"+p.guid+"' and СтруктурнаяЕдиница_Key eq guid'"+id+"'"
           const stock=await odataGet('AccumulationRegister_ЗапасыНаСкладах/Balance',{$filter:filter})
-          const changes=await odataGet('AccumulationRegister_ЗапасыНаСкладах',{$filter:filter+" and Period ge datetime'2026-12-12T00:00:00'",$select:'Period,RecordType,Количество,Active,Recorder_Type',$top:25}).catch(()=>null)
-          const report=[new Date(),fs.statSync(file).mtime,rows.length,split?.filter(x=>x.guid===id),stock.map(x=>[x.КоличествоBalance,x.КоличествоИнтBalance]),changes,xml.match(/ДатаФормирования="(.*?)"/)?.[1]]
+          const changes=await odataGet('AccumulationRegister_ЗапасыНаСкладах',{$filter:filter+" and Period ge datetime'2026-12-12T00:00:00'",$top:25}).then(rows=>rows.map(x=>[x.Period,x.RecordType,x.Количество,x.Active,x.Recorder_Type])).catch(e=>e.message.slice(0,125))
+          const all=await odataGet('AccumulationRegister_ЗапасыНаСкладах/Balance',{$filter:"СтруктурнаяЕдиница_Key eq guid'"+id+"'"})
+          const map=new Map()
+          for(const x of all)map.set(x.Номенклатура_Key,(map.get(x.Номенклатура_Key)||0)+x.КоличествоBalance)
+          const dbrows=await db.productWarehouseStock.findMany({where:{warehouseGuid:id},select:{productGuid:true,qty:true}})
+          let diff=dbrows.map(r=>(map.get(r.productGuid)||0)-r.qty)
+          const report=[new Date(),dbrows.length,diff.filter(x=>x===0).length,diff.filter(x=>x>0).length,diff.filter(x=>x<0).length,changes,fs.readdirSync((process.env.DATA_DIR||'data')+'/1c').filter(x=>x.includes('offer')).slice(0,5)]
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
