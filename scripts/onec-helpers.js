@@ -95,6 +95,8 @@ export function offerWarehouseStock(offer) {
  * the sum over the warehouses.
  */
 /** «1. Мега Косметичка» — the shop: at least 12 of each product stay on its shelves for wholesalers */
+// Concept inventory is retained for its sellers only.
+export const CONCEPT_GUID = "e45cb18f-a06b-11f1-b227-10ffe0cbb38c";
 export const SHOP_WAREHOUSE_GUID = process.env.ONEC_SHOP_WAREHOUSE || "bd887c46-1148-11f1-80cf-10ffe0cbb38c";
 export const WHOLESALE_SHOP_KEEP = 12;
 
@@ -109,6 +111,7 @@ export function wholesaleAvailable(total, split, shopGuid = SHOP_WAREHOUSE_GUID,
   let shop = 0;
   let other = 0;
   for (const w of split) {
+    if (w.guid === CONCEPT_GUID) continue;
     if (w.guid === shopGuid) shop += Math.max(0, w.qty);
     else other += Math.max(0, w.qty);
   }
@@ -116,6 +119,9 @@ export function wholesaleAvailable(total, split, shopGuid = SHOP_WAREHOUSE_GUID,
 }
 
 export function offerTotalStock(offer, split) {
+  if (split?.some(w => w.guid === CONCEPT_GUID)) {
+    return split.reduce((sum,w) => sum + (w.guid === CONCEPT_GUID ? 0 : Math.max(0,w.qty)), 0);
+  }
   const q = offer?.Количество;
   if (q !== undefined && q !== null && q !== "" && typeof q !== "object") return num(q);
   if (split) return split.reduce((s, w) => s + Math.max(0, w.qty), 0);

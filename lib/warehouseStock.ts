@@ -1,3 +1,4 @@
+import { CONCEPT_GUID } from "../scripts/onec-helpers.js";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -13,7 +14,7 @@ export async function warehouseStockByProductId(productIds: number[]): Promise<M
   if (!ids.length) return map;
   const rows = await prisma.productWarehouseStock
     .findMany({
-      where: { product: { id: { in: ids } }, qty: { gt: 0 } },
+      where: { warehouseGuid: { not: CONCEPT_GUID }, product: { id: { in: ids } }, qty: { gt: 0 } },
       select: { qty: true, product: { select: { id: true } }, warehouse: { select: { name: true } } },
     })
     .catch((e: unknown) => {
