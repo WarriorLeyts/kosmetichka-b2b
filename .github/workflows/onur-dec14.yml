@@ -27,7 +27,5 @@ jobs:
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          for f in /var/log/nginx/*access*.log; do awk '/POST \/concept\/sync/ && /14\/Dec\/2026/ && /iPhone/ {s[$8]++;t[$8]=$3} END{for(k in s)print k,s[k],t[k]}' "$f"; done
-          cd /opt/concept-seller
-          grep -E 'origin|Access-Control' server.cjs
+          for f in /etc/nginx/sites-enabled/*; do if grep -q 'server_name .*kosmetichka-opt.ru' "$f";then echo "$f";grep -E 'server_name |listen .*443|location .*api/team' "$f"|head -14;fi;done
           SCRIPT
