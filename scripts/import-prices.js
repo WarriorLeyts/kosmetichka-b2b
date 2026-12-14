@@ -14,7 +14,7 @@ import { campaignFromSettings, preserveCampaignPrices } from "./campaign-policy.
 import { planPriceImport, PROMO_SELECTION_KEY, readPromoPriceSelection } from "./promo-price-import.js";
 import { loadCategoryCSettings } from "./category-c-settings.js";
 import { withPriceImportLock } from "./price-import-lock.js";
-import { hideMissing, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
+import { CONCEPT_GUID, hideMissing, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
 
@@ -350,7 +350,16 @@ async function main() {
     console.error("Флаг «Со скидкой» не обновлён:", e.message);
   }
   // full price list: products 1C no longer offers can't be ordered (see hideMissing)
-  if (full) await hideMissing(prisma, present, "остатки");
+  if (full) {
+    await hideMissing(prisma, present, "остатки");
+    // A Concept-only item has zero web stock and is outside hideMissing's scan.
+    if (present.length && splits.some(rows => rows?.some(w => w.guid === CONCEPT_GUID))) {
+      const current = await prisma.productWarehouseStock.count({ where: { warehouseGuid: CONCEPT_GUID } });
+      if (present.length >= current * 0.5) await prisma.productWarehouseStock.deleteMany({
+        where: { warehouseGuid: CONCEPT_GUID, productGuid: { notIn: present } },
+      });
+    }
+  }
 
   console.log("Общая акционная цена парфюма:", JSON.stringify(await refreshPerfumePromoFlags(prisma)));
   console.log("Импорт цен и остатков завершен");
