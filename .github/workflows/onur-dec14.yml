@@ -28,13 +28,11 @@ jobs:
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           set -eu
+          cd /opt/concept-seller
+          grep -E 'STAFF_HASH|send\(200,\{owner' server.cjs |cut -c1-100
+          grep -hE 'proxy_pass http://(localhost|127)' /etc/nginx/sites-enabled/* |sed -nE 's#.*(localhost|127.0.0.1):([0-9]+).*#\2#p' |sort -u
+          curl -s -o /dev/null -w 'local %{http_code}\n' -H 'Host: kosmetichka-opt.ru' http://127.0.0.1:3000/api/team/users || true
           cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {PrismaClient} from '@prisma/client'
-          const db=new PrismaClient()
-          console.log('ACCOUNT',await db.user.count({where:{OR:[{login:{equals:'concept',mode:'insensitive'}},{role:'concept'}]}}))
-          await db.$disconnect()
-          JS
-          swapon --show=SIZE
-          grep -E 'proxy_pass http://(localhost|127)' /etc/nginx/sites-enabled/kosmetichka-opt.ru |head -3 || true
+          test -f .env
+          grep -q '^STAFF_HASH=' /opt/concept-seller/access
           SCRIPT
