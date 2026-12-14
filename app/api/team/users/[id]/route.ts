@@ -16,7 +16,6 @@ export async function GET(
   const userId = parseId(id);
   if (!userId) return badId();
 
-  const groups = await assignableGroups();
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -33,6 +32,8 @@ export async function GET(
 
   if (!user) return notFound();
 
+  const store = user.role === "concept";
+  const groups = store ? [] : await assignableGroups();
   const isSelf = user.id === auth.session.id;
 
   return NextResponse.json({
@@ -41,16 +42,16 @@ export async function GET(
       name: user.name,
       login: user.login,
       role: user.role,
-      roleLabel: ROLE_LABELS[user.role] ?? user.role,
-      oneCGroup: user.oneCGroup ?? null,
+      roleLabel: store ? "Магазин" : ROLE_LABELS[user.role] ?? user.role,
+      oneCGroup: store ? null : user.oneCGroup ?? null,
       createdAt: user.createdAt.toISOString(),
       updatedAt: user.updatedAt.toISOString(),
       assignedOrdersCount: user._count.assignedOrders,
       isSelf,
       // The page hides "Удалить" for your own account
-      canDelete: !isSelf,
+      canDelete: !store && !isSelf,
     },
-    roleOptions: Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })),
+    roleOptions: store ? [] : Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label })),
     groups,
   });
 }
