@@ -56,6 +56,11 @@ export async function PATCH(request: Request, { params }: Props) {
 
   const existing = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
   if (!existing) return notFound();
+  if (existing.role === "concept" && (role || body?.oneCGroup || (name !== undefined && !name?.trim()) ||
+      (login !== undefined && (!login?.trim() || login.length > 64)) ||
+      (password && (password.length < 6 || Buffer.byteLength(password) > 72)))) {
+    return NextResponse.json({error:"Проверьте название, логин и пароль магазина. Роль магазина менять нельзя."},{status:400});
+  }
   // a manager's 1С group (only a current one, not «Раяна» / «Отдел Продаж»); "" / null — none
   const groupGiven = body?.oneCGroup !== undefined;
   let oneCGroup = typeof body?.oneCGroup === "string" && body.oneCGroup.trim() ? body.oneCGroup.trim() : null;
@@ -115,8 +120,9 @@ export async function DELETE(request: Request, { params }: Props) {
   const id = parseId(rawId);
   if (!id) return badId();
 
-  const existing = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+  const existing = await prisma.user.findUnique({ where: { id }, select: { id: true, role:true } });
   if (!existing) return notFound();
+  if (existing.role === "concept") return forbidden();
 
   await prisma.user.delete({
     where: { id },
