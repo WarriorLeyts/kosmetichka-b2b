@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
+    if: github.event.head_commit.message == 'Disable daily 1C catalogue reconciliation timer'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -20,45 +21,18 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Read-only store exchange inspection
+      - name: Disable and verify reconciliation timer
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {odataGet,odataAll} from './scripts/onec-odata.js'
-          import {PrismaClient} from '@prisma/client'
-          import crypto from 'node:crypto'
-          import zlib from 'node:zlib'
-          import fs from 'node:fs'
-          import path from 'node:path'
-          const db=new PrismaClient(),report=[]
-          const guid='3fbd5e75-94b0-11f1-83da-8b1c427ca795'
-          import {execFileSync} from 'node:child_process'
-          const ctl=(...args)=>execFileSync('systemctl',args,{encoding:'utf8'}).trim()
-          const service='kosmetichka-reconcile'
-          for(let n=0;n<75;n++){
-           if(ctl('show',service,'-p','ActiveState','--value')!=='activating')break
-           await new Promise(resolve=>setTimeout(resolve,5000))
-          }
-          report.push(ctl('show',service,'-p','ActiveState','-p','Result'),ctl('show',service+'.timer','-p','ActiveState','-p','NextElapseUSecRealtime'))
-          report.push(execFileSync('journalctl',['-u',service,'-n','60','--no-pager','-o','cat'],{encoding:'utf8'}).split('\n').filter(l=>/^Reconcile|^\{"checked"|^Error: |^TypeError: /.test(l)).slice(-5).map(x=>x.slice(-220)))
-          const fp=path.join(process.env.DATA_DIR||'data','reconciliation.json')
-          if(fs.existsSync(fp)){
-           const {review,...stats}=JSON.parse(fs.readFileSync(fp,'utf8'))
-           report.push(stats,review.reduce((out,[code,reason])=>{out[reason]=(out[reason]||0)+1;return out},{}))
-           const rows=await odataAll('Catalog_Номенклатура',{$select:'Ref_Key,Code,Description,Parent_Key',$filter:'IsFolder eq false and DeletionMark eq false'})
-           const byCode=new Map(rows.map(r=>[r.Code,r]))
-           const added=await db.product.findMany({where:{id:{gte:34769071}},select:{id:true,article:true,name:true,stock:true,images:{take:1,select:{id:true}}}})
-           report.push(review.map(([code,reason])=>[code,byCode.get(code)?.Description,reason]),added.map(p=>[p.article,p.name,p.id,p.stock,p.images.length]))
-          }
-          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
-          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
-          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
-          console.log('REPORT count',report.length)
-          await db.$disconnect()
-          JS
+          systemctl disable --now kosmetichka-reconcile.timer
+          systemctl stop kosmetichka-reconcile.service
+          systemctl show kosmetichka-reconcile.timer -p UnitFileState -p ActiveState -p NextElapseUSecRealtime
+          systemctl show kosmetichka-reconcile.service -p ActiveState
+          test "$(systemctl show kosmetichka-reconcile.timer -p UnitFileState --value)" = disabled
+          test "$(systemctl show kosmetichka-reconcile.timer -p ActiveState --value)" = inactive
+          test "$(systemctl show kosmetichka-reconcile.service -p ActiveState --value)" = inactive
           SCRIPT
