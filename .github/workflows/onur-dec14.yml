@@ -33,17 +33,29 @@ jobs:
           import {PrismaClient} from '@prisma/client'
           import crypto from 'node:crypto'
           import zlib from 'node:zlib'
+          import fs from 'node:fs'
+          import path from 'node:path'
           const db=new PrismaClient()
           const report={}
           try {
             const rows=await odataGet('Catalog_Номенклатура',{$select:'Ref_Key,Code,Description,DeletionMark,IsFolder,Parent_Key',$filter:"Code eq 'ГБ-00000355'"})
-            report.odata=rows.map(r=>({ref:r.Ref_Key,code:r.Code,name:r.Description,deleted:r.DeletionMark,isFolder:r.IsFolder,parent:r.Parent_Key,fields:Object.keys(r)}))
-            const guids=rows.filter(r=>!r.IsFolder).map(r=>String(r.Ref_Key).toLowerCase())
-            report.siteByGuid=[]
-            for(const guid of guids) report.siteByGuid.push(await db.product.findUnique({where:{guid},select:{id:true,guid:true,article:true,name:true,barcode:true,stock:true,wholesaleStock:true,hidden:true,assortmentEnabled:true,brandGuid:true,categoryGuid:true,updatedAt:true,images:{select:{path:true}},prices:{select:{priceType:true,price:true}},warehouseStock:{select:{warehouseGuid:true,qty:true}}}}))
-            report.siteByName=await db.product.findMany({where:{name:{contains:'Дорожный набор 345 Travel Set',mode:'insensitive'}},select:{id:true,guid:true,article:true,name:true,barcode:true,stock:true,wholesaleStock:true,hidden:true,assortmentEnabled:true,brandGuid:true,categoryGuid:true,updatedAt:true,images:{select:{path:true}},prices:{select:{priceType:true,price:true}}},take:10})
-            report.priceRegister=[]
-            for(const guid of guids) report.priceRegister.push((await odataGet('InformationRegister_ЦеныНоменклатуры',{$filter:"Номенклатура_Key eq guid'"+guid+"'", $orderby:'Period desc',$top:40})).slice(0,40).map(r=>({period:r.Period,price:r.Цена,kind:r.ВидЦен_Key,characteristic:r.Характеристика_Key})))
+            const one=rows[0], guid=String(one?.Ref_Key||'')
+            report.odataSummary=one?{ref:guid,code:one.Code,name:one.Description,deleted:one.DeletionMark,isFolder:one.IsFolder,parent:one.Parent_Key}:null
+            report.odataFields=one?Object.keys(await odataGet("Catalog_Номенклатура(guid'"+guid+"')")):[]
+            const detail=one?await odataGet("Catalog_Номенклатура(guid'"+guid+"')"):{}
+            report.odataAttributes=Object.fromEntries(Object.entries(detail).filter(([k,v])=>!k.startsWith('@')&& !/Key$/.test(k) && (typeof v!=='object'||v===null)))
+            if(one?.Parent_Key){const p=(await odataGet('Catalog_Номенклатура',{$select:'Ref_Key,Code,Description,IsFolder,Parent_Key,DeletionMark',$filter:"Ref_Key eq guid'"+one.Parent_Key+"'"}))[0];report.parent=p||null}
+            const types=new Map((await odataGet('Catalog_ВидыЦен',{$select:'Ref_Key,Description'})).map(t=>[t.Ref_Key,t.Description]))
+            const pr=guid?(await odataGet('InformationRegister_ЦеныНоменклатуры',{$filter:"Номенклатура_Key eq guid'"+guid+"'",$orderby:'Period desc',$top:100})): []
+            report.prices=pr.slice(0,20).map(p=>({period:p.Period,type:types.get(p.ВидЦен_Key)||p.ВидЦен_Key,price:p.Цена,characteristic:p.Характеристика_Key}))
+            const dir=path.join(process.env.DATA_DIR||path.join(process.cwd(),'data'),'1c')
+            report.exchange={}
+            for(const f of ['import.xml','offers.xml']){
+              const fp=path.join(dir,f)
+              try {const st=fs.statSync(fp),txt=fs.readFileSync(fp,'utf8'),lo=txt.toLowerCase(),g=guid.toLowerCase();report.exchange[f]={exists:true,bytes:st.size,modified:st.mtime.toISOString(),hasGuid:g?lo.includes(g):false,hasCode:lo.includes('гб-00000355'),hasName:lo.includes('дорожный набор 345 travel set')}}
+              catch(e){report.exchange[f]={exists:false,error:String(e.message)}}
+            }
+            report.site=guid?await db.product.findUnique({where:{guid:guid.toLowerCase()},select:{id:true,guid:true,name:true,article:true,hidden:true,stock:true,wholesaleStock:true,prices:{select:{priceType:true,price:true}},images:{select:{path:true}}}}):null
           } catch(e) { report.error=String(e?.stack||e) }
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
