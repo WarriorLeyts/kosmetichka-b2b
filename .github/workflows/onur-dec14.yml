@@ -37,18 +37,26 @@ jobs:
           import path from 'node:path'
           const db=new PrismaClient(),report=[]
           const guid='3fbd5e75-94b0-11f1-83da-8b1c427ca795'
-          try{const file='cfe63757-dea6-11f1-b22d-10ffe0cbb38c'
-          const [link]=await odataGet('InformationRegister_ХранилищеФайлов',{$filter:"Файл eq cast(guid'"+file+"', 'Catalog_НоменклатураПрисоединенныеФайлы')"})
-          const bin=await odataGet("Catalog_ХранилищеДвоичныхДанных(guid'"+link.ХранилищеДвоичныхДанных_Key+"')")
-          report.push(Object.entries(bin).map(([k,v])=>[k,String(v).length,String(v).length>300?Buffer.from(v,'base64').subarray(0,100).toString('hex'):'']))
-          }catch(e){report.push(e.message.slice(0,180))}
-          try{const rows=await odataAll('Catalog_Номенклатура',{$select:'Ref_Key,Description,Parent_Key,Штрихкод,ФайлКартинки_Key,КатегорияНоменклатуры_Key,ТипНоменклатуры,Недействителен,ИсключитьИзПрайсЛистов', $filter:'IsFolder eq false and DeletionMark eq false'})
-          const ids=new Set((await db.product.findMany({select:{guid:true}})).map(p=>p.guid.toLowerCase()))
-          const missing=rows.filter(r=>!r.Недействителен&&!r.ИсключитьИзПрайсЛистов&&r.ТипНоменклатуры==='Запас'&&!ids.has(r.Ref_Key))
-          const stock=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Dimensions='Номенклатура,СтруктурнаяЕдиница')",{$top:100000})
-          const good=new Set(stock.filter(r=>['bd887c46-1148-11f1-80cf-10ffe0cbb38c','a5ecdd7f-0fca-11f1-a212-d45d64282814','e45cb18f-a06b-11f1-b227-10ffe0cbb38c'].includes(r.СтруктурнаяЕдиница_Key)&&r.КоличествоBalance>0).map(r=>r.Номенклатура_Key))
-          const x=missing.filter(r=>good.has(r.Ref_Key))
-          report.push(stock.length,good.size,x.length,x.filter(r=>r.ФайлКартинки_Key!== '00000000-0000-0000-0000-000000000000').length,x.slice(0,6).map(r=>r.Description),process.execPath,process.getuid(),fs.existsSync('/usr/sbin/cron'))}catch(e){report.push(e.message.slice(0,180))}
+          async function tariffs(ids, kinds) {
+            const condition = ids.map(id => "Номенклатура_Key eq guid''" + id + "''").join(' or ')
+            const rows = await odataGet("InformationRegister_ЦеныНоменклатуры/SliceLast(Condition='" + condition + "')")
+            const result = new Map()
+            for (const r of rows) {
+              const priceType = kinds.get(r.ВидЦен_Key)
+              if (!priceType || r.Характеристика_Key !== empty || !ids.includes(r.Номенклатура_Key)) continue
+              const price = Math.round(Number(r.Цена) * 100) / 100
+              if (!Number.isFinite(price) || price <= 0) continue
+              const list = result.get(r.Номенклатура_Key) || []
+              list.push({ priceType, price })
+              result.set(r.Номенклатура_Key, list)
+            }
+            return result
+          }
+          try{const parts=await tariffs([guid,'255f50c5-6a16-11f0-a162-d45d64282814'],new Map((await odataGet('Catalog_ВидыЦен',{$select:'Ref_Key,Description'})).map(r=>[r.Ref_Key,r.Description])))
+          report.push([...parts].map(([g,p])=>[g,p.length]))
+          const rows=await odataGet('Catalog_Номенклатура',{$select:'Ref_Key,Code,Description,Штрихкод,ФайлКартинки_Key,КатегорияНоменклатуры_Key,ТипНоменклатуры,Недействителен,ИсключитьИзПрайсЛистов,ИспользоватьХарактеристики',$filter:"Ref_Key eq guid'"+guid+"'"})
+          report.push(rows,await db.productBarcode.count({where:{barcode:'8809447257396'}}),fs.existsSync('/etc/systemd/system'),fs.existsSync('/usr/bin/systemctl'),fs.existsSync('/etc/cron.d'),fs.existsSync('scripts/wholesale-stock-policy.js'),process.cwd()===process.env.HOME+'/kosmetichka-b2b')
+          }catch(e){report.push(e.message.slice(0,200))}
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
