@@ -37,12 +37,19 @@ jobs:
           import path from 'node:path'
           const db=new PrismaClient(),report=[]
           const guid='3fbd5e75-94b0-11f1-83da-8b1c427ca795'
-          const f=await odataGet("Catalog_НоменклатураПрисоединенныеФайлы(guid'cfe63757-dea6-11f1-b22d-10ffe0cbb38c')")
-          report.push(Object.keys(f).filter(k=>!k.includes('@')),Object.keys(f).filter(k=>String(f[k]).length>500))
-          report.push((await odataGet('')).map(e=>e.name||e.url).filter(n=>/Файлов|ВерсииФайл|Хранилище|Двоичные/.test(n)).slice(0,40))
-          try{report.push((await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='Номенклатура_Key eq guid''"+guid+"''')",{$top:5})).slice(0,3))}catch(e){report.push(e.message.slice(0,230))}
-          report.push(await db.warehouse.findMany({select:{guid:true,name:true},take:8}),await db.category.findMany({where:{guid:{in:['7f9e1ec2-90d7-11f1-b224-10ffe0cbb38c','a63b43e3-b70e-11eb-b2a0-902b34d785f8']}},select:{name:true,guid:true}}),await db.brand.findUnique({where:{guid:'c51441fd-92e7-11f0-a1c0-1c1b0d0c63d1'}}))
-          report.push((await odataGet("AccumulationRegister_ЗапасыНаСкладах_RecordType",{$top:1})).map(Object.keys))
+          const file='cfe63757-dea6-11f1-b22d-10ffe0cbb38c'
+          const f=await odataGet("Catalog_НоменклатураПрисоединенныеФайлы(guid'"+file+"')")
+          report.push(f.Размер,f.ТипХраненияФайла,f.ФайлХранилище_Type,f.ФайлХранилище_Base64Data?.length,f.ВладелецФайла_Key)
+          const reg='InformationRegister_ХранилищеФайлов'
+          const keys=Object.keys((await odataGet(reg,{$top:1}))[0])
+          report.push(keys)
+          for(const field of keys.filter(k=>/^(Файл|Объект|ИдентификаторФайла|Владелец|ПрисоединенныйФайл|Файл_Key)$/.test(k))){
+          try{let row=(await odataGet(reg,{$filter:field+" eq cast(guid'"+file+"', 'Catalog_НоменклатураПрисоединенныеФайлы')",$top:1}))[0]
+          report.push(Object.entries(row||{}).map(([k,v])=>[k,String(v).length,String(v).slice(0,22)]))}catch(e){report.push(e.message.slice(0,160))}}
+          const stock=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='Номенклатура_Key eq guid''"+guid+"''')")
+          for(const r of stock)report.push([r.СтруктурнаяЕдиница_Key,r.КоличествоBalance,(await db.warehouse.findUnique({where:{guid:r.СтруктурнаяЕдиница_Key}}))?.name])
+          try{report.push((await odataGet("InformationRegister_ЦеныНоменклатуры/SliceLast(Condition='Номенклатура_Key eq guid''"+guid+"''')")).map(r=>[r.Цена,r.Active]))}catch(e){report.push(e.message.slice(0,100))}
+          report.push(fs.existsSync('/etc/cron.d'),fs.existsSync('/usr/bin/node'),fs.existsSync('/run/systemd/system'),fs.existsSync('/usr/bin/flock'))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
