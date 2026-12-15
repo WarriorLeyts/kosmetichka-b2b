@@ -37,35 +37,6 @@ jobs:
           import path from 'node:path'
           const db=new PrismaClient(),report=[]
           const guid='3fbd5e75-94b0-11f1-83da-8b1c427ca795'
-          try{
-          const entities=await odataGet('')
-          report.push(entities.map(e=>e.name||e.url).filter(n=>/ExchangePlan|ЗапасыНаСкладах|СвободныеОстатки|НоменклатураПрисоединенные|Файлы.*Данные|ОбменССайт|ВыгрузкаНаСайт|ТоварыНаСкладах/.test(n)).slice(0,60))
-          }catch(e){report.push(e.message.slice(0,100))}
-          try{
-          const r=await odataGet("Catalog_Номенклатура(guid'"+guid+"')")
-          report.push(r.ФайлКартинки_Key,r.КатегорияНоменклатуры_Key,r.ДополнительныеРеквизиты?.slice(0,4))
-          const dir=path.join(process.env.DATA_DIR||'data','1c','import_files')
-          report.push(fs.readdirSync(path.join(dir,'3f')).filter(n=>n.includes('3fbd5e75')))
-          }catch(e){report.push(e.message.slice(0,100))}
-          const rows=await odataAll('Catalog_Номенклатура',{$select:'Ref_Key,Parent_Key,Code,ТипНоменклатуры,Недействителен,ИсключитьИзПрайсЛистов', $filter:'IsFolder eq false and DeletionMark eq false'})
-          const ids=new Set((await db.product.findMany({select:{guid:true}})).map(p=>p.guid.toLowerCase()))
-          const active=rows.filter(r=>!r.Недействителен&&!r.ИсключитьИзПрайсЛистов&&r.ТипНоменклатуры==='Запас')
-          const missing=active.filter(r=>!ids.has(r.Ref_Key))
-          report.push(rows.length,ids.size,active.length,missing.length,missing.filter(r=>r.Parent_Key==='a63b43e3-b70e-11eb-b2a0-902b34d785f8').length,await db.product.findMany({where:{OR:[{barcode:'8809447257396'},{article:'ГБ-00000355'},{guid:{startsWith:guid}}]},select:{id:true,name:true}}))
-          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
-          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
-          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
-          console.log('REPORT count',report.length)
-          await db.$disconnect()
-          JS
-          SCRIPT          import {odataGet,odataAll} from './scripts/onec-odata.js'
-          import {PrismaClient} from '@prisma/client'
-          import crypto from 'node:crypto'
-          import zlib from 'node:zlib'
-          import fs from 'node:fs'
-          import path from 'node:path'
-          const db=new PrismaClient(),report=[]
-          const guid='3fbd5e75-94b0-11f1-83da-8b1c427ca795'
           const f=await odataGet("Catalog_НоменклатураПрисоединенныеФайлы(guid'cfe63757-dea6-11f1-b22d-10ffe0cbb38c')")
           report.push(Object.keys(f).filter(k=>!k.includes('@')),Object.keys(f).filter(k=>String(f[k]).length>500))
           report.push((await odataGet('')).map(e=>e.name||e.url).filter(n=>/Файлов|ВерсииФайл|Хранилище|Двоичные/.test(n)).slice(0,40))
