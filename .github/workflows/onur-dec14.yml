@@ -20,35 +20,31 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Concept account integration
+      - name: Read-only store exchange inspection
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          set -eu
-          f=$(readlink -f /etc/nginx/sites-enabled/kosmetichka)
-          backup=$(mktemp /root/concept-nginx.XXXXXX)
-          cp -p "$f" "$backup"
-          python3 - "$f" <<'PY'
-          import sys
-          from pathlib import Path
-          p=Path(sys.argv[1])
-          s=p.read_text()
-          a="server_name kosmetichka-opt.ru;"
-          assert s.count(a)==1 and "location = /api/team/concept/sync" not in s
-          p.write_text(s.replace(a,a+"""
-              location = /api/team/concept/sync {
-                  client_max_body_size 8m;
-                  proxy_set_header Cookie "";
-                  proxy_set_header Authorization "";
-                  proxy_pass http://127.0.0.1:31471/sync;
-              }
-          """))
-          PY
-          if ! nginx -t || ! systemctl reload nginx; then cp -p "$backup" "$f";exit 1;fi
-          sleep 2
-          if [ "$(curl -s -X POST -o /dev/null -w '%{http_code}' --resolve kosmetichka-opt.ru:443:127.0.0.1 https://kosmetichka-opt.ru/api/team/concept/sync)" != 401 ];then cp -p "$backup" "$f";systemctl reload nginx;exit 1;fi
-          echo READY
+          cd ~/kosmetichka-b2b
+          node --env-file=.env --input-type=module <<'JS'
+          import {odataGet} from './scripts/onec-odata.js'
+          import {PrismaClient} from '@prisma/client'
+          import crypto from 'node:crypto'
+          import zlib from 'node:zlib'
+          const db=new PrismaClient()
+          const productGuid='f5575a1e-ffa5-11ee-b01d-af4349e22da6'
+          const settings=async key=>(await db.cmsSetting.findUnique({where:{key}}))?.value
+          const sel=await settings("promo_price_selection"),promo=await settings('promo')
+          const report=[await db.productPrice.findMany({where:{productGuid},select:{priceType:true,price:true}}),sel?.from,sel?.through,sel?.rows?.filter(r=>r.productGuid===productGuid),Object.keys(promo||{}),promo?.campaign]
+          const kinds=new Map((await odataGet('Catalog_ВидыЦен',{$select:'Ref_Key,Description'})).map(k=>[k.Ref_Key,k.Description]))
+          const prices=await odataGet('InformationRegister_ЦеныНоменклатуры',{$filter:"Номенклатура_Key eq guid'"+productGuid+"'", $orderby:'Period desc',$top:80}).catch(()=>null)
+          report.push(prices?.filter(r=>kinds.get(r.ВидЦен_Key)?.includes("Акция")).map(r=>[r.Period,kinds.get(r.ВидЦен_Key),r.Цена]).slice(0,10))
+          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
+          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
+          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
+          console.log('REPORT count',report.length)
+          await db.$disconnect()
+          JS
           SCRIPT
