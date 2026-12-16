@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Inspect Concept basket before one-time removal'
+    if: github.event.head_commit.message == 'Clear verified Concept basket once and retain private backup'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -38,6 +38,31 @@ jobs:
           raw=p.read_bytes()
           data=json.loads(raw)
           assert isinstance(data,dict)
-          print('BASKET',len(data),hashlib.sha256(raw).hexdigest(),sorted(o.get('number',0) or 0 for o in data.values())[:12],ctl('is-active'))
+          import tempfile, time
+          digest='62439fe3c96552f40ea4d0ae8192484fa955f91f085f6746782d0f89a0f678e8'
+          if hashlib.sha256(raw).hexdigest()!=digest:raise RuntimeError('Basket changed')
+          backup=pathlib.Path('/var/backups')/('concept-basket-'+digest[:16]+'.json')
+          with os.fdopen(os.open(backup,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as f:
+           f.write(raw)
+           f.flush()
+           os.fsync(f.fileno())
+          assert backup.read_bytes()==raw
+          meta=p.stat()
+          with tempfile.NamedTemporaryFile(dir=p.parent,delete=False) as f:
+           f.write(b'{}')
+           os.fchown(f.fileno(),meta.st_uid,meta.st_gid)
+           f.flush()
+           os.fsync(f.fileno())
+          try:
+           ctl('stop')
+           if p.read_bytes()!=raw:raise RuntimeError('Basket changed')
+           os.replace(f.name,p)
+          finally:
+           ctl('start')
+           pathlib.Path(f.name).unlink(missing_ok=True)
+          time.sleep(3)
+          assert ctl('is-active')=='active'
+          now=json.loads(p.read_bytes())
+          print('CLEARED',len(data),'REMAINING',len(now),'ACTIVE',ctl('is-active'),'BACKUP',backup.read_bytes()==raw)
           PY
           SCRIPT
