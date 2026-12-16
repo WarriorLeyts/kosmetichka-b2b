@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Check three shop labels including alternate 1C barcodes'
+    if: github.event.head_commit.message == 'Inspect Concept folder boundaries and inventory format'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,7 +21,7 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Read product and stock data
+      - name: Concept inventory maintenance
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
@@ -37,19 +37,17 @@ jobs:
           import fs from 'node:fs'
           const db=new PrismaClient(),report=[]
           const onur='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          const inv=JSON.parse(fs.readFileSync('/opt/concept-seller/inventory.json'))
-          try{const bars=['2201000003109','2201000003574','8809782553009']
-          const reg=await odataGet('InformationRegister_ШтрихкодыНоменклатуры',{$select:'Штрихкод,Номенклатура_Key',$filter:bars.map(b=>"Штрихкод eq '"+b+"'").join(" or ")})
-          const kinds=new Map((await odataGet('Catalog_ВидыЦен',{$select:'Ref_Key,Description'})).map(r=>[r.Ref_Key,r.Description]))
-          const match=await db.product.findMany({where:{OR:[{barcode:{in:bars}},{barcodes:{some:{barcode:{in:bars}}}},{guid:{in:reg.map(x=>x.Номенклатура_Key)}}]},select:{guid:true,article:true,barcode:true,name:true,hidden:true,barcodes:{select:{barcode:true}}}})
-          report.push(reg,match,inv.full.filter(x=>bars.includes(x[4])||match.some(m=>m.article===x[6])).map(x=>x.slice(0,8)))
-          for(const id of new Set([...reg.map(x=>x.Номенклатура_Key),...(await odataGet('Catalog_Номенклатура',{$select:'Ref_Key',$filter:bars.map(b=>"Штрихкод eq '"+b+"'").join(" or ")})).map(x=>x.Ref_Key)])){
-          const row=await odataGet("Catalog_Номенклатура(guid'"+id+"')")
-          const cat=row.КатегорияНоменклатуры_Key
-          const prices=(await odataGet("InformationRegister_ЦеныНоменклатуры/SliceLast(Condition='Номенклатура_Key eq guid''"+id+"''')")).filter(r=>['Скидка','Розница'].includes(kinds.get(r.ВидЦен_Key))).map(r=>[kinds.get(r.ВидЦен_Key),r.Цена])
-          const stock=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='Номенклатура_Key eq guid''"+id+"''')")
-          report.push([row.Code,row.Description,row.Штрихкод,prices,stock.filter(s=>s.СтруктурнаяЕдиница_Key===onur).map(s=>s.КоличествоBalance),await db.category.findUnique({where:{guid:cat}}),await odataGet("Catalog_КатегорииНоменклатуры(guid'"+cat+"')").then(x=>x.Description).catch(()=>null),row.Недействителен,row.DeletionMark])
-          }}catch(e){report.push(e.message.slice(0,150))}
+          const read=f=>fs.readFileSync(f,'utf8')
+          report.push(read(process.env.HOME+'/concept-sync/catalog.mjs'),read('/opt/concept-seller/server.cjs').split('\n').filter(l=>/fullCatalog|\.full|line\.d|\.length.*12|allowIncomplete|catalog\.products/.test(l)),read('/etc/cron.d/concept-seller-inventory').split('\n').filter(l=>l.includes('catalog.mjs')))
+          try{const items=await odataAll("Catalog_Номенклатура",{$select:"Ref_Key,Parent_Key,IsFolder,Code,Description,Недействителен,ТипНоменклатуры,Штрихкод,КатегорияНоменклатуры_Key",$filter:"DeletionMark eq false"})
+          const folders=items.filter(x=>x.IsFolder&&/концепт|concept/i.test(x.Description))
+          const group=new Set(folders.map(r=>r.Ref_Key))
+          for(let before=-1;before!==group.size;){before=group.size;for(const x of items)if(x.IsFolder&&group.has(x.Parent_Key))group.add(x.Ref_Key)}
+          const special=items.filter(x=>!x.IsFolder&&group.has(x.Parent_Key))
+          
+          const found=await db.product.findMany({where:{guid:{in:special.map(x=>x.Ref_Key)}},select:{id:true,guid:true,name:true,hidden:true}})
+          report.push(folders.map(x=>[x.Description,x.Ref_Key]),special.length,found.length,found.filter(p=>!p.hidden).slice(0,4),items.filter(p=>['2201000003109','2201000003574'].includes(p.Штрихкод)).map(p=>[p.Description,group.has(p.Parent_Key),items.find(x=>x.Ref_Key===p.Parent_Key)?.Description]))
+          }catch(e){report.push(e.message.slice(0,150))}
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
