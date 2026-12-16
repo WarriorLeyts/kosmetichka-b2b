@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Confirm private folder membership and three barcode matches'
+    if: github.event.head_commit.message == 'Verify scheduled Concept feed retains its private product scope'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -37,19 +37,11 @@ jobs:
           import fs from 'node:fs'
           const db=new PrismaClient(),report=[]
           const onur='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
+          import {execFileSync} from 'node:child_process'
           const inv=JSON.parse(fs.readFileSync('/opt/concept-seller/inventory.json'))
-          const items=await odataAll("Catalog_Номенклатура",{$select:"Ref_Key,Parent_Key,IsFolder,Code,Description,Недействителен,ТипНоменклатуры,Штрихкод,КатегорияНоменклатуры_Key",$filter:"DeletionMark eq false"})
-          const folders=items.filter(x=>x.IsFolder&&/концепт|concept/i.test(x.Description))
-          const group=new Set(folders.map(r=>r.Ref_Key))
-          for(let before=-1;before!==group.size;){before=group.size;for(const x of items)if(x.IsFolder&&group.has(x.Parent_Key))group.add(x.Ref_Key)}
-          const special=items.filter(x=>!x.IsFolder&&group.has(x.Parent_Key))
-          
-          const codes=new Map(inv.full.map(x=>[x[6],x]))
-          const check=await db.product.count({where:{guid:{in:special.map(x=>x.Ref_Key)}}})
-          report.push(inv.time,inv.full.length,special.length,check,await db.$queryRawUnsafe('SELECT count(*)::int AS allids,count(snapshot)::int AS archived FROM "ConceptPrivateProduct"'),special.filter(r=>!codes.has(r.Code)).length,special.reduce((a,r)=>{let k=items.find(n=>n.Ref_Key===r.Parent_Key).Description;a[k]=(a[k]||0)+1;return a},{}))
-          report.push(special.filter(r=>!codes.get(r.Code)?.[2]).map(r=>r.Description).slice(0,4))
-          for(const b of ['2201000003109','2201000003574','8809782553009'])report.push(inv.full.filter(x=>x[4]===b||x[12]?.includes(b)).map(x=>x.slice(0,7)))
-          report.push(fs.readFileSync('/opt/concept-seller/server.cjs','utf8').includes('if(owner)return send(403)'),fs.readFileSync(process.env.HOME+'/concept-sync/catalog.mjs','utf8').includes('sellerData'))
+          report.push(inv.full.length,inv.full.filter(p=>p[12]?.includes('8809782553009')).length,inv.full.filter(p=>['2201000003109','2201000003574'].includes(p[4])).length)
+          report.push(execFileSync('journalctl',['-t','concept-inventory','--no-pager','-n','16','-o','cat'],{encoding:'utf8'}).split('\n').filter(l=>/^CATALOG |^Grid /.test(l)).slice(-4))
+          report.push(await db.$queryRawUnsafe('SELECT count(*)::int AS leaked FROM "Product" p JOIN "ConceptPrivateProduct" c ON p.guid=c.guid'))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
