@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Inspect Concept folder boundaries and inventory format'
+    if: github.event.head_commit.message == 'Check current Concept scope and price coverage'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -37,8 +37,8 @@ jobs:
           import fs from 'node:fs'
           const db=new PrismaClient(),report=[]
           const onur='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          const read=f=>fs.readFileSync(f,'utf8')
-          report.push(read(process.env.HOME+'/concept-sync/catalog.mjs'),read('/opt/concept-seller/server.cjs').split('\n').filter(l=>/fullCatalog|\.full|line\.d|\.length.*12|allowIncomplete|catalog\.products/.test(l)),read('/etc/cron.d/concept-seller-inventory').split('\n').filter(l=>l.includes('catalog.mjs')))
+          const srv=fs.readFileSync('/opt/concept-seller/server.cjs','utf8')
+          report.push(srv.split('\n').filter(l=>/owner|staff|secret|storeName|401|auth/i.test(l)&&!/[0-9a-f]{24}/i.test(l)).map(l=>l.slice(0,200)))
           try{const items=await odataAll("Catalog_Номенклатура",{$select:"Ref_Key,Parent_Key,IsFolder,Code,Description,Недействителен,ТипНоменклатуры,Штрихкод,КатегорияНоменклатуры_Key",$filter:"DeletionMark eq false"})
           const folders=items.filter(x=>x.IsFolder&&/концепт|concept/i.test(x.Description))
           const group=new Set(folders.map(r=>r.Ref_Key))
@@ -46,8 +46,12 @@ jobs:
           const special=items.filter(x=>!x.IsFolder&&group.has(x.Parent_Key))
           
           const found=await db.product.findMany({where:{guid:{in:special.map(x=>x.Ref_Key)}},select:{id:true,guid:true,name:true,hidden:true}})
-          report.push(folders.map(x=>[x.Description,x.Ref_Key]),special.length,found.length,found.filter(p=>!p.hidden).slice(0,4),items.filter(p=>['2201000003109','2201000003574'].includes(p.Штрихкод)).map(p=>[p.Description,group.has(p.Parent_Key),items.find(x=>x.Ref_Key===p.Parent_Key)?.Description]))
-          }catch(e){report.push(e.message.slice(0,150))}
+          report.push(found,special.reduce((a,r)=>{const k=[r.Недействителен,r.ТипНоменклатуры].join();a[k]=(a[k]||0)+1;return a},{}))
+          const kinds=await odataGet('Catalog_ВидыЦен',{$select:'Ref_Key,Description'})
+          const kind=kinds.find(r=>r.Description==='Розница')
+          const rows=await odataGet("InformationRegister_ЦеныНоменклатуры/SliceLast(Condition='ВидЦен_Key eq guid''"+kind.Ref_Key+"''')",{$select:'Номенклатура_Key,Цена,Характеристика_Key',$top:50000})
+          report.push(rows.length,rows.filter(x=>special.some(i=>i.Ref_Key===x.Номенклатура_Key)).length,fs.existsSync('scripts/onec-odata.js'),fs.existsSync('scripts/onec-barcodes.js'))
+          }catch(e){report.push(e.message.slice(0,180))}
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
