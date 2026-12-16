@@ -1,4 +1,4 @@
-name: Onur inventory
+name: Team web publishing
 on:
   push:
     branches: [ops/onur-dec14-check]
@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Disable daily 1C catalogue reconciliation timer'
+    if: github.event.head_commit.message == 'Publish offline startup for the Team web app'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,18 +21,37 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Disable and verify reconciliation timer
+      - name: Publish Team offline web shell
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          systemctl disable --now kosmetichka-reconcile.timer
-          systemctl stop kosmetichka-reconcile.service
-          systemctl show kosmetichka-reconcile.timer -p UnitFileState -p ActiveState -p NextElapseUSecRealtime
-          systemctl show kosmetichka-reconcile.service -p ActiveState
-          test "$(systemctl show kosmetichka-reconcile.timer -p UnitFileState --value)" = disabled
-          test "$(systemctl show kosmetichka-reconcile.timer -p ActiveState --value)" = inactive
-          test "$(systemctl show kosmetichka-reconcile.service -p ActiveState --value)" = inactive
+          cd ~/kosmetichka-team-web
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil, time, hashlib
+          backup = Path.home() / ('team-shell-backup-' + str(time.time_ns()))
+          backup.mkdir(mode=0o700)
+          page=Path('index.html').read_text()
+          worker=Path('sw.js').read_text()
+          if 'team-shell-v1:' not in worker:
+              assert hashlib.sha256(Path('sw.js').read_bytes()).hexdigest()=='b1376943f420d55f2d357568f5fc94fec8a98ed38a6405a715b0de7d5f671132'
+              worker="/* «Косметичка Team» on the web (admin website): Web Push for staff.\n   Served next to index.html (/admin/sw.js, scope /admin/); paths follow the scope, so a preview build\n   under another base path works too. The offline shell excludes API responses. */\n\nconst BASE = new URL(self.registration.scope).pathname.replace(/\\/$/, \"\"); // \"/admin\"\n\n// Only the public Expo shell belongs here. Seller data lives in IndexedDB.\nconst ROOT = self.registration.scope;\nconst SHELL = \"team-shell-v1:\" + BASE;\nconst scripts = BASE + \"/_expo/static/js/web/\";\nfunction entryUrl(value) {\n  const u = new URL(value, ROOT);\n  return u.origin === self.location.origin && u.pathname.startsWith(scripts) &&\n    /^entry-[a-f0-9]+\\.js$/.test(u.pathname.slice(scripts.length)) && !u.search ? u.href : null;\n}\nasync function pageEntry(page) {\n  const html = await page.clone().text();\n  const match = html.match(/<script[^>]+src=[\"']([^\"']*\\/entry-[a-f0-9]+\\.js)[\"']/i);\n  return match && entryUrl(match[1]);\n}\nasync function prepare(expected) {\n  const cache = await caches.open(SHELL);\n  const previous = await cache.match(ROOT);\n  if (previous && expected && await pageEntry(previous) === expected && await cache.match(expected)) return;\n  const page = await fetch(ROOT, { cache: \"no-cache\", credentials: \"omit\" });\n  if (!page.ok || page.redirected) return;\n  const entry = await pageEntry(page);\n  if (!entry) return;\n  if (!await cache.match(entry)) {\n    const js = await fetch(entry, { credentials: \"omit\" });\n    if (!js.ok || js.redirected || !/javascript/i.test(js.headers.get(\"Content-Type\") || \"\")) return;\n    await cache.put(entry, js);\n  }\n  // Publish the new HTML only after its matching script is available.\n  await cache.put(ROOT, page);\n  for (const request of await cache.keys()) {\n    if (request.url !== ROOT && request.url !== entry) await cache.delete(request);\n  }\n}\nlet preparing;\nfunction refreshShell(entry) {\n  if (!preparing) preparing = prepare(entry).catch(() => {}).finally(() => { preparing = null; });\n  return preparing;\n}\nself.addEventListener(\"install\", (event) => event.waitUntil(\n  Promise.all([self.skipWaiting(), refreshShell()])\n));\nself.addEventListener(\"message\", (event) => {\n  if (event.data?.type === \"team-shell\") event.waitUntil(refreshShell(entryUrl(event.data.entry)));\n});\nasync function openTeam(request) {\n  const saved = await caches.match(ROOT, { cacheName: SHELL }).catch(() => null);\n  if (!saved) return fetch(request);\n  const controller = new AbortController();\n  const timeout = setTimeout(() => controller.abort(), 3500);\n  try {\n    const response = await fetch(request, { signal: controller.signal });\n    return response.status >= 500 ? saved : response;\n  } catch {\n    return saved;\n  } finally {\n    clearTimeout(timeout);\n  }\n}\nself.addEventListener(\"fetch\", (event) => {\n  const request = event.request;\n  if (request.method !== \"GET\") return;\n  const url = new URL(request.url);\n  if (url.origin !== self.location.origin) return;\n  if (request.mode === \"navigate\" && [BASE + \"/\", BASE + \"/login\", BASE + \"/index.html\"].includes(url.pathname)) {\n    event.respondWith(openTeam(request));\n  } else if (entryUrl(url.href)) {\n    event.respondWith(caches.open(SHELL).then(cache => cache.match(request)).then(hit => hit || fetch(request)).catch(() => fetch(request)));\n  } else if (url.pathname.startsWith(BASE + \"/assets/\") && /\\.(woff2?|ttf)$/i.test(url.pathname)) {\n    event.respondWith((async () => {\n      const cache = await caches.open(SHELL + \":fonts\").catch(() => null);\n      if (!cache) return fetch(request);\n      const saved = await cache.match(request);\n      if (saved) return saved;\n      const response = await fetch(request);\n      if (response.ok && !response.redirected && !/html/i.test(response.headers.get(\"content-type\") || \"\")) {\n        await cache.put(request, response.clone()).catch(() => {});\n      }\n      return response;\n    })());\n  }\n});\nself.addEventListener(\"activate\", (e) => e.waitUntil(self.clients.claim()));\n\n/** in-app path (\"/order/42\") → URL inside the scope; anything else → the app's start page */\nfunction appUrl(path) {\n  const p = typeof path === \"string\" && /^\\/[A-Za-z0-9/_\\-?=&.%]*$/.test(path) && !path.startsWith(\"//\") ? path : \"/\";\n  return BASE + p;\n}\n\nself.addEventListener(\"push\", (e) => {\n  let d = {};\n  try {\n    d = e.data ? e.data.json() : {};\n  } catch {\n    d = { title: \"Косметичка Team\", body: e.data ? e.data.text() : \"\" };\n  }\n  // the server sends `path` (in-app) and `link` (/admin/...); prefer the path so the base URL is ours\n  let path = d.path;\n  if (!path && typeof d.link === \"string\" && d.link.startsWith(\"/admin/\")) path = d.link.slice(\"/admin\".length);\n  e.waitUntil(\n    self.registration.showNotification(d.title || \"Косметичка Team\", {\n      body: d.body || \"\",\n      icon: BASE + \"/assets/pwa/icon-192.png\",\n      badge: BASE + \"/assets/pwa/icon-192.png\",\n      tag: d.tag || undefined,\n      renotify: !!d.tag,\n      data: { path: path || \"/\" },\n    })\n  );\n});\n\nself.addEventListener(\"notificationclick\", (e) => {\n  e.notification.close();\n  const path = (e.notification.data && e.notification.data.path) || \"/\";\n  const url = appUrl(path);\n  e.waitUntil(\n    (async () => {\n      const list = await self.clients.matchAll({ type: \"window\", includeUncontrolled: true });\n      const scope = self.registration.scope;\n      const win = list.find((c) => c.url.startsWith(scope));\n      if (win) {\n        await win.focus().catch(() => {});\n        // the open app navigates itself (no reload); see src/webPush.ts\n        win.postMessage({ t: \"open\", path });\n        return;\n      }\n      await self.clients.openWindow(url);\n    })()\n  );\n});\n\n// the browser replaced the subscription: register the new one with the site\nself.addEventListener(\"pushsubscriptionchange\", (e) => {\n  e.waitUntil(\n    (async () => {\n      const opts = e.oldSubscription && e.oldSubscription.options;\n      const sub = e.newSubscription || (opts ? await self.registration.pushManager.subscribe(opts) : null);\n      if (!sub) return;\n      await fetch(\"/api/team/web-push/subscribe\", {\n        method: \"POST\",\n        credentials: \"include\",\n        headers: { \"Content-Type\": \"application/json\" },\n        body: JSON.stringify(sub.toJSON()),\n      }).catch(() => {});\n    })()\n  );\n});\n"
+          if 'type: "team-shell"' not in page:
+              assert 'admin.webmanifest' in page and '</body>' in page
+              page=page.replace('</body>',"    <script>\n      // Store sessions open on the login route and never start staff push.\n      window.addEventListener(\"DOMContentLoaded\", () => {\n      if (\"serviceWorker\" in navigator) {\n        const base = document.querySelector('link[rel=\"manifest\"]').href.split(\"assets/pwa/\")[0];\n        navigator.serviceWorker.register(base + \"sw.js\", { scope: base, updateViaCache: \"none\" })\n          .then(() => navigator.serviceWorker.ready)\n          .then((reg) => {\n            const entry = document.querySelector('script[src*=\"/_expo/static/js/web/entry-\"]');\n            if (entry) reg.active?.postMessage({ type: \"team-shell\", entry: entry.src });\n          }).catch(() => {});\n      }\n      });\n    </script>\n</body>")
+          for name, data in [('sw.js',worker),('index.html',page)]:
+              file=Path(name)
+              shutil.copy2(file,backup/name)
+              for suffix in ['.br','.gz']:
+                  old=Path(name+suffix)
+                  if old.exists(): shutil.move(old,backup/old.name)
+              temp=Path(name+'.new')
+              temp.write_text(data)
+              temp.chmod(0o644)
+              temp.replace(file)
+          print('Team offline shell published')
+          PY
           SCRIPT
