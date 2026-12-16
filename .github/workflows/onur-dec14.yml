@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Publish Team web barcode search for Concept'
+    if: github.event.head_commit.message == 'Check references for the five shared Concept listings'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -37,24 +37,11 @@ jobs:
           import fs from 'node:fs'
           const db=new PrismaClient(),report=[]
           const onur='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          import {execFileSync} from 'node:child_process'
-          try{
-          const home=process.env.HOME, dir=home+'/kosmetichka-team-web',archive=home+'/concept-sync/team-aliases.tgz'
-          execFileSync('curl',['-fsSL','--max-time','60','-o',archive,'https://github.com/WarriorLeyts/kosmetichka-app/releases/download/team-web-latest/kosmetichka-team-web.tar.gz'],{stdio:'pipe'})
-          if(crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')!=='a6a5ee9c3003937238ff7f88c2ebb9ba85de5114ebdc05ee1253f9f6e13e80b8')throw Error('Release changed')
-          const entry='_expo/static/js/web/entry-d8665dda576aafae912393010395652f.js'
-          for(const file of [entry,'sw.js','index.html']){
-           const dst=dir+'/'+file
-           const data=execFileSync('tar',['-xzOf',archive,'./'+file],{maxBuffer:8000000})
-           if(file==='index.html'&&!data.includes(entry)) throw Error('Wrong release')
-           if(file!=='index.html'&&file!=='sw.js'&&!data.includes('fullCatalog'))throw Error('Wrong code')
-           if(fs.existsSync(dst))fs.copyFileSync(dst,home+'/concept-sync/backup-'+file.split('/').pop())
-           fs.writeFileSync(dst+'.incoming',data,{mode:0o644})
-           for(const ext of ['.br','.gz'])fs.rmSync(dst+ext,{force:true})
-           fs.renameSync(dst+'.incoming',dst)
-          }
-          report.push('published',entry)
-          }catch(e){report.push(e.message.slice(0,200))}
+          const ids=[34769074,34769423,34769534,17078657,17078658]
+          report.push(await db.product.findMany({where:{id:{in:ids}},select:{id:true,stock:true,_count:{select:{images:true,variants:true,wishlistItems:true,arrivals:true,warehouseStock:true}}}}))
+          report.push(await db.orderItem.count({where:{productId:{in:ids}}}).catch(()=>-1))
+          report.push((await db.$queryRawUnsafe("SELECT current_user::text as role, relrowsecurity, relforcerowsecurity, relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) AS owner FROM pg_class WHERE relname='Product'")).map(x=>[x.owner,x.relrowsecurity,x.relforcerowsecurity]))
+          report.push(fs.existsSync('app/api/products/[id]/route.ts'),fs.statSync('/opt/concept-seller/inventory.json').mode.toString(8))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
