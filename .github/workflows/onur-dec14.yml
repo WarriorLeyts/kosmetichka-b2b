@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Check missing store items and Jo Malone category'
+    if: github.event.head_commit.message == 'Check three shop labels including alternate 1C barcodes'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -38,23 +38,18 @@ jobs:
           const db=new PrismaClient(),report=[]
           const onur='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
           const inv=JSON.parse(fs.readFileSync('/opt/concept-seller/inventory.json'))
-          try{const all=await odataAll('Catalog_Номенклатура',{$select:'Ref_Key,Code,Description,Штрихкод,КатегорияНоменклатуры_Key,Parent_Key,Недействителен,ИсключитьИзПрайсЛистов,ТипНоменклатуры',$filter:'IsFolder eq false and DeletionMark eq false'})
-          const rows=all.filter(r=>r.Code==='НФ-00002067'||/wood sage/i.test(r.Description))
-          const products=await db.product.findMany({select:{guid:true,article:true,hidden:true,barcode:true,name:true}})
-          const map=new Map(products.map(p=>[p.guid,p]))
-          const codes=new Set(inv.full.map(x=>x[6]))
-          report.push(inv.time,inv.full.length,rows,inv.full.filter(x=>/wood sage/i.test(x[0])).map(x=>x.slice(0,8)))
-          const stock=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='СтруктурнаяЕдиница_Key eq guid''"+onur+"''',Dimensions='Номенклатура,СтруктурнаяЕдиница')",{$top:100000})
-          const qty=new Map(stock.map(s=>[s.Номенклатура_Key,s.КоличествоBalance]))
-          const target=rows.find(r=>r.Code==='НФ-00002067')
-          const id=target.Ref_Key,cat=target.КатегорияНоменклатуры_Key
-          report.push(qty.get(id),products.filter(p=>p.guid===id||p.barcode===target.Штрихкод||p.article===target.Code),await db.category.findUnique({where:{guid:cat}}))
+          try{const bars=['2201000003109','2201000003574','8809782553009']
+          const reg=await odataGet('InformationRegister_ШтрихкодыНоменклатуры',{$select:'Штрихкод,Номенклатура_Key',$filter:bars.map(b=>"Штрихкод eq '"+b+"'").join(" or ")})
           const kinds=new Map((await odataGet('Catalog_ВидыЦен',{$select:'Ref_Key,Description'})).map(r=>[r.Ref_Key,r.Description]))
-          report.push((await odataGet("InformationRegister_ЦеныНоменклатуры/SliceLast(Condition='Номенклатура_Key eq guid''"+id+"''')")).filter(r=>['Скидка','Розница'].includes(kinds.get(r.ВидЦен_Key))).map(r=>[kinds.get(r.ВидЦен_Key),r.Цена]))
-          const missing=all.filter(r=>qty.get(r.Ref_Key)>0&&!codes.has(r.Code)&&!r.Недействителен&&r.ТипНоменклатуры==='Запас')
-          report.push(stock.length,missing.length,missing.filter(r=>r.КатегорияНоменклатуры_Key===cat).length,missing.map(r=>[r.Code,r.Description,r.Штрихкод,qty.get(r.Ref_Key),map.get(r.Ref_Key)?.hidden??null,r.КатегорияНоменклатуры_Key===cat]))
-          try{report.push((await odataGet("Catalog_КатегорииНоменклатуры(guid'"+cat+"')")).Description)}catch{}
-          }catch(e){report.push(e.message.slice(0,150))}
+          const match=await db.product.findMany({where:{OR:[{barcode:{in:bars}},{barcodes:{some:{barcode:{in:bars}}}},{guid:{in:reg.map(x=>x.Номенклатура_Key)}}]},select:{guid:true,article:true,barcode:true,name:true,hidden:true,barcodes:{select:{barcode:true}}}})
+          report.push(reg,match,inv.full.filter(x=>bars.includes(x[4])||match.some(m=>m.article===x[6])).map(x=>x.slice(0,8)))
+          for(const id of new Set([...reg.map(x=>x.Номенклатура_Key),...(await odataGet('Catalog_Номенклатура',{$select:'Ref_Key',$filter:bars.map(b=>"Штрихкод eq '"+b+"'").join(" or ")})).map(x=>x.Ref_Key)])){
+          const row=await odataGet("Catalog_Номенклатура(guid'"+id+"')")
+          const cat=row.КатегорияНоменклатуры_Key
+          const prices=(await odataGet("InformationRegister_ЦеныНоменклатуры/SliceLast(Condition='Номенклатура_Key eq guid''"+id+"''')")).filter(r=>['Скидка','Розница'].includes(kinds.get(r.ВидЦен_Key))).map(r=>[kinds.get(r.ВидЦен_Key),r.Цена])
+          const stock=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='Номенклатура_Key eq guid''"+id+"''')")
+          report.push([row.Code,row.Description,row.Штрихкод,prices,stock.filter(s=>s.СтруктурнаяЕдиница_Key===onur).map(s=>s.КоличествоBalance),await db.category.findUnique({where:{guid:cat}}),await odataGet("Catalog_КатегорииНоменклатуры(guid'"+cat+"')").then(x=>x.Description).catch(()=>null),row.Недействителен,row.DeletionMark])
+          }}catch(e){report.push(e.message.slice(0,150))}
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
