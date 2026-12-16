@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Clear verified Concept basket once and retain private backup'
+    if: github.event.head_commit.message == 'Persist optional phone on Concept seller orders without changing legacy orders'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -29,40 +29,30 @@ jobs:
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           python3 - <<'PY'
-          import os,json,pathlib,hashlib,subprocess
-          service='concept-seller.service'
-          def ctl(*args):return subprocess.check_output(['systemctl',*args,service],text=True).strip()
-          assert ctl('show','-p','StateDirectory','--value')=='concept-seller'
-          p=pathlib.Path('/var/lib/concept-seller/orders')
-          assert p.is_file() and not p.is_symlink()
-          raw=p.read_bytes()
-          data=json.loads(raw)
-          assert isinstance(data,dict)
-          import tempfile, time
-          digest='62439fe3c96552f40ea4d0ae8192484fa955f91f085f6746782d0f89a0f678e8'
-          if hashlib.sha256(raw).hexdigest()!=digest:raise RuntimeError('Basket changed')
-          backup=pathlib.Path('/var/backups')/('concept-basket-'+digest[:16]+'.json')
-          with os.fdopen(os.open(backup,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as f:
-           f.write(raw)
-           f.flush()
-           os.fsync(f.fileno())
-          assert backup.read_bytes()==raw
-          meta=p.stat()
-          with tempfile.NamedTemporaryFile(dir=p.parent,delete=False) as f:
-           f.write(b'{}')
-           os.fchown(f.fileno(),meta.st_uid,meta.st_gid)
-           f.flush()
-           os.fsync(f.fileno())
+          from pathlib import Path
+          import shutil,subprocess,time,os
+          p=Path('/opt/concept-seller/server.cjs')
+          code=p.read_text()
+          needle='let next={...orders,[o.id]:{id:o.id,number,paymentMethod,name:o.name,lines:'
+          replacement="""if(o.customerPhone!==undefined&&(typeof o.customerPhone!=='string'||!/^[0-9+() -]{0,32}$/.test(o.customerPhone)))return send(400)
+           const customerPhone=(o.customerPhone===undefined?old?.customerPhone:o.customerPhone.trim())||undefined
+           let next={...orders,[o.id]:{id:o.id,number,paymentMethod,name:o.name,customerPhone,lines:"""
+          if code.count(needle)!=1:raise RuntimeError('Unexpected server version')
+          backup=Path.home()/'concept-sync'/('before-phone-'+str(time.time_ns())+'.cjs')
+          shutil.copy2(p,backup)
+          stage=p.with_name('customer-phone.cjs')
+          shutil.copy2(p,stage)
+          stage.write_text(code.replace(needle,replacement))
+          subprocess.run(['node','--check',str(stage)],check=True)
+          stage.replace(p)
           try:
-           ctl('stop')
-           if p.read_bytes()!=raw:raise RuntimeError('Basket changed')
-           os.replace(f.name,p)
-          finally:
-           ctl('start')
-           pathlib.Path(f.name).unlink(missing_ok=True)
-          time.sleep(3)
-          assert ctl('is-active')=='active'
-          now=json.loads(p.read_bytes())
-          print('CLEARED',len(data),'REMAINING',len(now),'ACTIVE',ctl('is-active'),'BACKUP',backup.read_bytes()==raw)
+           subprocess.run(['systemctl','restart','concept-seller'],check=True)
+           time.sleep(2)
+           subprocess.run(['systemctl','is-active','concept-seller'],check=True)
+          except Exception:
+           shutil.copy2(backup,p)
+           subprocess.run(['systemctl','restart','concept-seller'],check=True)
+           raise
+          print('Concept phone storage active')
           PY
           SCRIPT
