@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Confirm updated Concept inventory after the five minute refresh'
+    if: github.event.head_commit.message == 'Inspect Concept basket before one-time removal'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,31 +21,23 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Concept inventory maintenance
+      - name: Concept basket maintenance
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          cd ~/kosmetichka-b2b
-          node --env-file=.env --input-type=module <<'JS'
-          import {odataGet,odataAll} from './scripts/onec-odata.js'
-          import {PrismaClient} from '@prisma/client'
-          import crypto from 'node:crypto'
-          import zlib from 'node:zlib'
-          import fs from 'node:fs'
-          const db=new PrismaClient(),report=[]
-          const onur='e45cb18f-a06b-11f1-b227-10ffe0cbb38c'
-          import {execFileSync} from 'node:child_process'
-          const inv=JSON.parse(fs.readFileSync('/opt/concept-seller/inventory.json'))
-          report.push(inv.full.length,inv.full.filter(p=>p[12]?.includes('8809782553009')).length,inv.full.filter(p=>['2201000003109','2201000003574'].includes(p[4])).length)
-          report.push(execFileSync('journalctl',['-t','concept-inventory','--no-pager','-n','16','-o','cat'],{encoding:'utf8'}).split('\n').filter(l=>/^CATALOG |^Grid /.test(l)).slice(-4))
-          report.push(await db.$queryRawUnsafe('SELECT count(*)::int AS leaked FROM "Product" p JOIN "ConceptPrivateProduct" c ON p.guid=c.guid'))
-          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
-          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
-          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
-          console.log('REPORT count',report.length)
-          await db.$disconnect()
-          JS
+          python3 - <<'PY'
+          import os,json,pathlib,hashlib,subprocess
+          service='concept-seller.service'
+          def ctl(*args):return subprocess.check_output(['systemctl',*args,service],text=True).strip()
+          assert ctl('show','-p','StateDirectory','--value')=='concept-seller'
+          p=pathlib.Path('/var/lib/concept-seller/orders')
+          assert p.is_file() and not p.is_symlink()
+          raw=p.read_bytes()
+          data=json.loads(raw)
+          assert isinstance(data,dict)
+          print('BASKET',len(data),hashlib.sha256(raw).hexdigest(),sorted(o.get('number',0) or 0 for o in data.values())[:12],ctl('is-active'))
+          PY
           SCRIPT
