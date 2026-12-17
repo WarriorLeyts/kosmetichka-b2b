@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Verify full import timing from the stored Libre product identifier'
+    if: github.event.head_commit.message == 'Identify the exact catalogue import that cleared 306 stock balances'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -40,20 +40,13 @@ jobs:
           import {wholesaleAvailable} from './scripts/onec-helpers.js'
           const db=new PrismaClient(),report=[]
           const barcode='3614272648401'
-          const guid=(await db.product.findFirstOrThrow({where:{OR:[{barcode},{id:34769319}]}})).guid
-          report.push(guid)
-          try{
-          const p=await db.product.findUnique({where:{guid},select:{createdAt:true,updatedAt:true,prices:{select:{priceType:true,updatedAt:true}},arrivals:{select:{docDate:true,qty:true,place:true}}}})
-          report.push(p)
-          report.push(await db.product.count({where:{updatedAt:p.updatedAt,stock:0}}),await db.product.count({where:{updatedAt:{gte:new Date(+p.updatedAt-60000),lte:new Date(+p.updatedAt+60000)},stock:0}}))
-          if(fs.existsSync(process.env.HOME+"/.pm2/logs"))report.push(fs.readdirSync(process.env.HOME+'/.pm2/logs').filter(n=>n.includes('out')).slice(0,10))
-          
-          const moves=await odataGet('AccumulationRegister_ЗапасыНаСкладах_RecordType',{$filter:"Номенклатура_Key eq guid'"+guid+"'",$orderby:'Period desc',$top:6})
-          report.push(moves.map(x=>[x.Period,x.RecordType,x.Количество,x.СтруктурнаяЕдиница_Key,x.Recorder_Type]))
-          const file=(process.env.DATA_DIR||'data')+'/1c/offers.xml'
-          report.push(fs.readFileSync(file,'utf8').match(/СодержитТолькоИзменения="[^"]+"/)?.[0])
-          report.push(fs.readFileSync('scripts/onec-helpers.js','utf8').split('\n').filter(l=>l.includes('missing.slice')||l.includes('нет в полной')))
-          }catch(e){report.push(e.message.slice(-130))}
+          const dir=process.env.HOME+'/.pm2/logs/'
+          for(const f of fs.readdirSync(dir).filter(n=>/^kosmetichka-out(?:__2026-12-1[567].*|\.log)$/.test(n))){
+           const b=fs.readFileSync(dir+f)
+           const lines=(f.endsWith('.gz')?zlib.gunzipSync(b):b).toString().split('\n')
+           const hits=lines.flatMap((l,i)=>l.includes('нет в полной выгрузке')&&l.includes('306')?[i]:[])
+           for(const i of hits.slice(-2))report.push([f,lines.slice(Math.max(0,i-120),i+1).filter(l=>/1C Sync started|нет в полной выгрузке|Товаров найдено|Предложений найдено/.test(l)).slice(-5).map(l=>l.slice(0,120))])
+          }
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
