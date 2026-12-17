@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Verify Team web release and arrival image request sizes'
+    if: github.event.head_commit.message == 'Verify Team release installation path and active browser bundle'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -41,8 +41,8 @@ jobs:
           const db=new PrismaClient(),report=[]
           import {execSync} from "node:child_process"
           function sh(s){try{report.push(execSync(s,{timeout:12000,stdio:['ignore','pipe','ignore']}).toString().slice(-1800))}catch(e){report.push("exit "+e.status)}}
-          sh("cd ~/kosmetichka-team-web; ls -la |head -24; grep -oE 'src=.{1,118}' index.html | head; ls ~ | grep -E 'team|deploy'; ls -la _expo/static/js/web|head; crontab -l |grep team-web|cut -c1-105")
-          sh("grep '17/Dec/2026:12:20:' /var/log/nginx/access.log|grep -E 'arrivals|import_files' |awk '{split($6,p,\"?\"); print substr($3,14),substr(p[1],1,21),p[2],$8,$9,$10}'|head -10")
+          sh("grep -E 'tar|mv |cp |release|marker|index.html|systemctl|flock|team-web|curl ' ~/ops/update-team-web.sh |grep -viE 'token|authorization|password' | tail -32; date -u")
+          sh("cd ~/kosmetichka-team-web; grep -oE 'entry-[a-f0-9]+.js' index.html; ls -a|head -18")
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
