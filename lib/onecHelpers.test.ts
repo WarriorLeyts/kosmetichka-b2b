@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { hideMissing, isDeletedIn1C, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames } from "../scripts/onec-helpers.js";
+import { checkMissing } from "../scripts/onec-missing-stock.js";
+import { isDeletedIn1C, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames } from "../scripts/onec-helpers.js";
 
 describe("1C prices are kept to kopecks (P2-07)", () => {
   it("rounds float tails and strings from the XML", () => {
@@ -27,15 +28,22 @@ describe("products deleted in 1C (P2-09)", () => {
     },
   });
 
-  it("a full upload hides (stock 0) the in-stock products it doesn't list", async () => {
+  it("checks omitted products with 1C and preserves balances on failure", async () => {
     const d = db(["a", "b", "c", "d"]);
-    expect(await hideMissing(d, ["a", "b", "c"], "test")).toBe(1);
-    expect(d.product.updateMany).toHaveBeenCalledWith({ where: { guid: { in: ["d"] } }, data: { stock: 0, wholesaleStock: 0 } });
+    d.product.findMany.mockResolvedValueOnce(["a", "b", "c", "d"].map(guid => ({ guid })))
+      .mockResolvedValueOnce([{ guid: "d" }]);
+    const verify = vi.fn().mockRejectedValue(new Error("offline"));
+    await checkMissing(d, ["a", "b", "c"], "test", verify);
+    expect(d.product.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { guid: { in: ["d"] } } }));
+    expect(verify).toHaveBeenCalledWith(d, [{ guid: "d" }]);
+    expect(d.product.updateMany).not.toHaveBeenCalled();
   });
 
-  it("a «full» file with under half the products is taken as broken: nothing is hidden", async () => {
+  it("skips a broken full file", async () => {
     const d = db(["a", "b", "c", "d", "e"]);
-    expect(await hideMissing(d, ["a"], "test")).toBe(0);
+    const verify = vi.fn();
+    await checkMissing(d, ["a"], "test", verify);
+    expect(verify).not.toHaveBeenCalled();
     expect(d.product.updateMany).not.toHaveBeenCalled();
   });
 });

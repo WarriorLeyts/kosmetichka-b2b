@@ -8,7 +8,8 @@ import { PrismaClient } from "@prisma/client";
 import { XMLParser } from "fast-xml-parser";
 import fs from "fs";
 import nodePath from "path";
-import { hideMissing, isDeletedIn1C } from "./onec-helpers.js";
+import { checkMissing } from "./onec-missing-stock.js";
+import { isDeletedIn1C } from "./onec-helpers.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
 
@@ -225,7 +226,7 @@ async function main() {
     console.log("Удалены в 1С, остаток обнулён:", deleted.length);
   }
   if (full) {
-    await hideMissing(prisma, products.filter((p) => !isDeletedIn1C(p)).map((p) => String(p.Ид)), "каталог");
+    await withPriceImportLock(() => checkMissing(prisma, products.map(p => String(p.Ид)), "каталог"));
   }
 
   console.log("Обновление доступного опту остатка:", JSON.stringify(await withPriceImportLock(async () => { const stocks = await refreshWholesaleStock(prisma); await refreshPerfumePromoFlags(prisma); return stocks; })));

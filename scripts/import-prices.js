@@ -14,7 +14,8 @@ import { campaignFromSettings, preserveCampaignPrices } from "./campaign-policy.
 import { planPriceImport, PROMO_SELECTION_KEY, readPromoPriceSelection } from "./promo-price-import.js";
 import { loadCategoryCSettings } from "./category-c-settings.js";
 import { withPriceImportLock } from "./price-import-lock.js";
-import { CONCEPT_GUID, hideMissing, offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
+import { checkMissing } from "./onec-missing-stock.js";
+import { offerTotalStock, offerWarehouseStock, toKopecks, warehouseNames, wholesaleAvailable } from "./onec-helpers.js";
 // 1C files: DATA_DIR in production (outside the build), otherwise <cwd>/data/1c
 const DATA_1C = process.env.DATA_DIR ? nodePath.join(process.env.DATA_DIR, "1c") : nodePath.join(process.cwd(), "data", "1c");
 
@@ -336,7 +337,7 @@ async function main() {
   // a full upload without the split: the setting was switched off in 1C — the old split is stale
   if (full && !anySplit) {
     try {
-      const { count } = await prisma.productWarehouseStock.deleteMany({});
+      const { count } = await prisma.productWarehouseStock.deleteMany({ where: { productGuid: { in: present } } });
       if (count) console.log(`Остатки по складам не выгружаются (полная выгрузка без складов): удалено строк ${count}`);
     } catch (e) {
       console.error("Остатки по складам не очищены:", e.message);
@@ -349,17 +350,7 @@ async function main() {
   } catch (e) {
     console.error("Флаг «Со скидкой» не обновлён:", e.message);
   }
-  // full price list: products 1C no longer offers can't be ordered (see hideMissing)
-  if (full) {
-    await hideMissing(prisma, present, "остатки");
-    // A Concept-only item has zero web stock and is outside hideMissing's scan.
-    if (present.length && splits.some(rows => rows?.some(w => w.guid === CONCEPT_GUID))) {
-      const current = await prisma.productWarehouseStock.count({ where: { warehouseGuid: CONCEPT_GUID } });
-      if (present.length >= current * 0.5) await prisma.productWarehouseStock.deleteMany({
-        where: { warehouseGuid: CONCEPT_GUID, productGuid: { notIn: present } },
-      });
-    }
-  }
+  if (full) await checkMissing(prisma, present, "остатки");
 
   console.log("Общая акционная цена парфюма:", JSON.stringify(await refreshPerfumePromoFlags(prisma)));
   console.log("Импорт цен и остатков завершен");
