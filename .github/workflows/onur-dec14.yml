@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Install and verify Team browser release with bounded image loading'
+    if: github.event.head_commit.message == 'Complete Team browser update and confirm the served script'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -40,7 +40,7 @@ jobs:
           import {wholesaleAvailable} from './scripts/onec-helpers.js'
           const db=new PrismaClient(),report=[]
           import {execSync} from "node:child_process"
-          function sh(s){try{report.push(execSync(s,{timeout:12000,stdio:['ignore','pipe','ignore']}).toString().slice(-1800))}catch(e){report.push("exit "+e.status)}}
+          function sh(s){try{report.push(execSync(s,{timeout:125000,stdio:['ignore','pipe','ignore']}).toString().slice(-1800))}catch(e){report.push("exit "+e.status)}}
           sh("bash ~/ops/update-team-web.sh")
           sh("cd ~/kosmetichka-team-web; grep -oE 'entry-[a-f0-9]+.js' index.html; grep -oE 'no-store|w=320|/api/team/orders|/api/team/arrivals' _expo/static/js/web/entry*.js|sort|uniq -c; curl -sS -o /dev/null -w '%{http_code} %{time_total}' https://kosmetichka-opt.ru/admin/")
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
