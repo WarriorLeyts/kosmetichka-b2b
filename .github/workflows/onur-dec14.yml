@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Compare Libre 30 ml shop balance with wholesale availability'
+    if: github.event.head_commit.message == 'Trace Libre stock history and full package reset timing'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -40,23 +40,17 @@ jobs:
           import {wholesaleAvailable} from './scripts/onec-helpers.js'
           const db=new PrismaClient(),report=[]
           const barcode='3614272648401'
-          try{
-          const ps=await db.product.findMany({where:{OR:[{barcode},{barcodes:{some:{barcode}}}]},select:{id:true,name:true,article:true,guid:true,stock:true,wholesaleStock:true,categoryGuid:true,categoryGuid1C:true,categoryCMegaRef:true,hidden:true,updatedAt:true,warehouseStock:true,_count:{select:{images:true}}}})
-          report.push(ps)
-          const cats=await db.category.findMany({select:{guid:true,name:true,parentGuid:true}})
-          for(const p of ps){
-           const keep=shopReserve(p,originalPerfumeCategories(cats),await loadCategoryCSettings(db))
-           report.push([keep,wholesaleAvailable(p.stock,p.warehouseStock.map(w=>({guid:w.warehouseGuid,qty:w.qty})),undefined,keep),cats.filter(c=>[p.categoryGuid,p.categoryGuid1C].includes(c.guid))])
-           const row=await odataGet("Catalog_Номенклатура(guid'"+p.guid+"')")
-           const cat=row.КатегорияНоменклатуры_Key
-           report.push([row.Code,row.Description,cat,row.Parent_Key,row.Недействителен,row.DeletionMark])
-           report.push((await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='Номенклатура_Key eq guid''"+p.guid+"''')")).map(r=>[r.СтруктурнаяЕдиница_Key,r.КоличествоBalance]))
-           for(const [table,id] of [['КатегорииНоменклатуры',cat],['Номенклатура',row.Parent_Key]]) report.push(await odataGet("Catalog_"+table+"(guid'"+id+"')").then(r=>r.Description).catch(()=>null))
-           const fp=(process.env.DATA_DIR||'data')+'/1c/offers.xml'
-           const xml=fs.readFileSync(fp,'utf8')
-           report.push([fs.statSync(fp).mtime,xml.includes(p.guid)])
-          }
-          }catch(e){report.push(e.message.slice(-180))}
+          const guid='359a6fe4-954e-11f1-a231-d45d64282814'
+          const p=await db.product.findUnique({where:{guid},select:{createdAt:true,updatedAt:true,prices:{select:{priceType:true,updatedAt:true}},arrivals:{select:{docDate:true,qty:true,place:true}}}})
+          report.push(p)
+          report.push(await db.product.count({where:{updatedAt:p.updatedAt,stock:0}}),await db.product.count({where:{updatedAt:{gte:new Date(+p.updatedAt-60000),lte:new Date(+p.updatedAt+60000)},stock:0}}))
+          if(fs.existsSync(process.env.HOME+"/.pm2/logs"))report.push(fs.readdirSync(process.env.HOME+'/.pm2/logs').filter(n=>n.includes('out')).slice(0,10))
+          
+          const moves=await odataGet('AccumulationRegister_ЗапасыНаСкладах_RecordType',{$filter:"Номенклатура_Key eq guid'"+guid+"'",$orderby:'Period desc',$top:6})
+          report.push(moves.map(x=>[x.Period,x.RecordType,x.Количество,x.СтруктурнаяЕдиница_Key,x.Recorder_Type]))
+          const file=(process.env.DATA_DIR||'data')+'/1c/offers.xml'
+          report.push(fs.readFileSync(file,'utf8').match(/СодержитТолькоИзменения="[^"]+"/)?.[0])
+          report.push(fs.readFileSync('scripts/onec-helpers.js','utf8').split('\n').filter(l=>l.includes('missing.slice')||l.includes('нет в полной')))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
