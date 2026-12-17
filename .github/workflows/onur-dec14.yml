@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Publish customer phone field in Concept web orders'
+    if: github.event.head_commit.message == 'Compare Libre 30 ml shop balance with wholesale availability'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,36 +21,46 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Concept basket maintenance
+      - name: Read product availability
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
-          python3 - <<'PY'
-          from pathlib import Path
-          import tempfile,hashlib,subprocess,tarfile,shutil,time
-          root=Path.home()/'kosmetichka-team-web'
-          entry='_expo/static/js/web/entry-c90e68650ec2d2f767f576bc623abaef.js'
-          with tempfile.TemporaryDirectory() as d:
-           archive=Path(d)/'team.tgz'
-           subprocess.run(['curl','-fsSL','--retry','2','--max-time','90','-o',str(archive),'https://github.com/WarriorLeyts/kosmetichka-app/releases/download/team-web-latest/kosmetichka-team-web.tar.gz'],check=True)
-           assert hashlib.sha256(archive.read_bytes()).hexdigest()=='f3be82d771aa5300d16e1d6d17e7d36733c99a69eb0c9188219cdf9eaa74cf30'
-           backup=Path.home()/'concept-sync'/('backup-phone-web-'+str(time.time_ns()))
-           backup.mkdir(mode=0o700)
-           with tarfile.open(archive) as tar:
-            files=[entry,'sw.js','index.html']
-            data={name:tar.extractfile('./'+name).read() for name in files}
-            assert b'customerPhone' in data[entry] and entry.encode() in data['index.html'] and b'team-shell-v1' in data['sw.js']
-            for name in files:
-             dst=root/name
-             if dst.exists():shutil.copy2(dst,backup/dst.name)
-             tmp=dst.with_suffix('.nextfile')
-             tmp.write_bytes(data[name])
-             tmp.chmod(0o644)
-             for suffix in ['.br','.gz']:Path(str(dst)+suffix).unlink(missing_ok=True)
-             tmp.replace(dst)
-           print('Published',entry)
-          PY
+          cd ~/kosmetichka-b2b
+          node --env-file=.env --input-type=module <<'JS'
+          import {odataGet} from './scripts/onec-odata.js'
+          import {PrismaClient} from '@prisma/client'
+          import crypto from 'node:crypto'
+          import zlib from 'node:zlib'
+          import fs from 'node:fs'
+          import {shopReserve,originalPerfumeCategories} from './scripts/wholesale-stock-policy.js'
+          import {loadCategoryCSettings} from './scripts/category-c-settings.js'
+          import {wholesaleAvailable} from './scripts/onec-helpers.js'
+          const db=new PrismaClient(),report=[]
+          const barcode='3614272648401'
+          try{
+          const ps=await db.product.findMany({where:{OR:[{barcode},{barcodes:{some:{barcode}}}]},select:{id:true,name:true,article:true,guid:true,stock:true,wholesaleStock:true,categoryGuid:true,categoryGuid1C:true,categoryCMegaRef:true,hidden:true,updatedAt:true,warehouseStock:true,_count:{select:{images:true}}}})
+          report.push(ps)
+          const cats=await db.category.findMany({select:{guid:true,name:true,parentGuid:true}})
+          for(const p of ps){
+           const keep=shopReserve(p,originalPerfumeCategories(cats),await loadCategoryCSettings(db))
+           report.push([keep,wholesaleAvailable(p.stock,p.warehouseStock.map(w=>({guid:w.warehouseGuid,qty:w.qty})),undefined,keep),cats.filter(c=>[p.categoryGuid,p.categoryGuid1C].includes(c.guid))])
+           const row=await odataGet("Catalog_Номенклатура(guid'"+p.guid+"')")
+           const cat=row.КатегорияНоменклатуры_Key
+           report.push([row.Code,row.Description,cat,row.Parent_Key,row.Недействителен,row.DeletionMark])
+           report.push((await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Condition='Номенклатура_Key eq guid''"+p.guid+"''')")).map(r=>[r.СтруктурнаяЕдиница_Key,r.КоличествоBalance]))
+           for(const [table,id] of [['КатегорииНоменклатуры',cat],['Номенклатура',row.Parent_Key]]) report.push(await odataGet("Catalog_"+table+"(guid'"+id+"')").then(r=>r.Description).catch(()=>null))
+           const fp=(process.env.DATA_DIR||'data')+'/1c/offers.xml'
+           const xml=fs.readFileSync(fp,'utf8')
+           report.push([fs.statSync(fp).mtime,xml.includes(p.guid)])
+          }
+          }catch(e){report.push(e.message.slice(-180))}
+          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
+          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
+          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
+          console.log('REPORT count',report.length)
+          await db.$disconnect()
+          JS
           SCRIPT
