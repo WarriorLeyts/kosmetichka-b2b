@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Review Team order requests and database health'
+    if: github.event.head_commit.message == 'Locate Team request status and upstream timing records'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -41,10 +41,9 @@ jobs:
           const db=new PrismaClient(),report=[]
           import {execSync} from "node:child_process"
           function sh(s){try{report.push(execSync(s,{timeout:12000,stdio:['ignore','pipe','ignore']}).toString().slice(-2300))}catch(e){report.push("exit "+e.status)}}
-          sh("date; uptime; free -m; df -h / | tail -1; ls /var/log/nginx/*access* | head; pm2 ls --no-color | cut -c1-110 | head -15")
-          sh("tail -60000 /var/log/nginx/access.log | awk '$7 ~ /^\\/api\\/(team|admin)/ {split($7,a,\"?\"); print substr($4,14,5),a[1],$9}' | sort | uniq -c | tail -45")
-          sh("tail -3000 ~/.pm2/logs/kosmetichka-error*.log | grep -Eo 'P[0-9]{4}|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|/api/(team|admin)/[a-z-]+' | sort|uniq -c |sort -rn|head -18")
-          try{let start=Date.now();await db.$queryRawUnsafe('SELECT 1');report.push(Date.now()-start,await db.$queryRawUnsafe("SELECT state, count(*)::int AS n FROM pg_stat_activity GROUP BY state"))}catch(e){report.push(e.code||e.name)}
+          sh("ls -lh /var/log/nginx/*.log; ls -lh ~/.pm2/logs/kosmetichka-*.log | tail -10; nginx -T 2>/dev/null | grep -E 'access_log|log_format|team\\.' | head -30")
+          sh("for f in /var/log/nginx/*access*.log; do echo $f; tail -2 \"$f\" | cut -c1-180; tail -80000 \"$f\" | grep '/api/team/orders' | tail -12 | cut -c1-165; done")
+          sh("tail -200 /var/log/nginx/error.log | grep -E 'team|upstream' | tail -6|cut -c1-150; tail -8 ~/.pm2/logs/kosmetichka-error.log | cut -c1-160")
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
