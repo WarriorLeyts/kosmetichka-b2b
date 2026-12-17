@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Check missing stock cohort against current warehouse balances'
+    if: github.event.head_commit.message == 'Verify targeted balance query for omitted stock lines'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -46,17 +46,12 @@ jobs:
           const cohort=await db.product.findMany({where,select:{guid:true,id:true,stock:true,wholesaleStock:true,updatedAt:true,categoryGuid:true,categoryGuid1C:true,categoryCMegaRef:true}})
           const hash=s=>crypto.createHash("sha1").update("blob "+Buffer.byteLength(s)+"\0"+s).digest("hex")
           
-          import {execSync} from 'node:child_process'
-          report.push(cohort.length,cohort.some(p=>p.id==34769319))
-          for(const dir of ['scripts/','.next/standalone/scripts/'])for(const n of ['onec-helpers.js','import-catalog.js','import-prices.js'])if(fs.existsSync(dir+n))report.push([dir+n,hash(fs.readFileSync(dir+n))])
-          if(fs.existsSync('.git'))report.push(execSync("git branch --show-current; git rev-parse HEAD; git status --short -- scripts | head").toString())
           try{
-          const meta=await odataAll("Catalog_Номенклатура",{$filter:'IsFolder eq false',$select:'Ref_Key,ТипНоменклатуры,Недействителен,DeletionMark,ИсключитьИзПрайсЛистов'})
-          const rows=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Dimensions='Номенклатура,СтруктурнаяЕдиница')",{$top:100000})
-          const good=new Set(meta.filter(r=>r.ТипНоменклатуры==='Запас'&&r.Недействителен===false&&r.DeletionMark===false&&r.ИсключитьИзПрайсЛистов===false).map(r=>r.Ref_Key))
-          let totals=cohort.map(p=>rows.filter(r=>r.Номенклатура_Key===p.guid&&[process.env.ONEC_STOCK_WAREHOUSE||'a5ecdd7f-0fca-11f1-a212-d45d64282814',SHOP_WAREHOUSE_GUID].includes(r.СтруктурнаяЕдиница_Key)).reduce((s,r)=>s+Number(r.КоличествоBalance),0))
-          report.push({meta:meta.length,rows:rows.length,active:cohort.filter(p=>good.has(p.guid)).length,positive:totals.filter(t=>t>0).length,fraction:totals.filter(t=>!Number.isInteger(t)).length,libre:totals[cohort.findIndex(p=>p.id==34769319)]})
-          }catch(e){report.push(String(e).slice(0,160))}
+          const sample=cohort.slice(0,25)
+          const rows=await odataGet("AccumulationRegister_ЗапасыНаСкладах/Balance(Dimensions='Номенклатура,СтруктурнаяЕдиница')",{$filter:sample.map(p=>"Номенклатура_Key eq guid'"+p.guid+"'").join(" or "),$top:1000})
+          report.push(rows.length,rows.every(r=>sample.some(p=>p.guid===r.Номенклатура_Key)))
+          }catch(e){report.push(String(e).slice(0,120))}
+          report.push(await db.warehouse.findMany({select:{guid:true,name:true}}).then(a=>a.slice(0,8)))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
