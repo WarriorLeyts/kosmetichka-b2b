@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Check retail pricing dates and bonus settings without customer data'
+    if: github.event.head_commit.message == 'Check whether the retail promotion includes card-only special prices'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -39,15 +39,7 @@ jobs:
           import {loadCategoryCSettings} from './scripts/category-c-settings.js'
           import {wholesaleAvailable} from './scripts/onec-helpers.js'
           const db=new PrismaClient(),report=[]
-          import {execFileSync} from "node:child_process"
-          report.push(execFileSync("git",["rev-parse","HEAD"]).toString().trim())
-          report.push(await db.$queryRawUnsafe("SELECT column_name, data_type, column_default FROM information_schema.columns WHERE table_name='OrderItem' AND column_name='noApplyBonuses'"))
-          const cfg=await db.cmsSetting.findUnique({where:{key:"promo"}})
-          const p=typeof cfg?.value==='string'?JSON.parse(cfg.value):cfg?.value
-          
-          report.push([p?.name,p?.enabled,p?.startsAt,p?.endsAt,p?.pricing?.usePromoPrices,process.env.MAXMA_BONUSES==='on'])
-          const samples=await db.product.findMany({where:{hidden:false,stock:{gt:0},prices:{some:{priceType:'promo_retail',price:{gt:0}}}},take:2,select:{prices:{where:{priceType:{in:['retail','discount','promo_retail','promo_discount']}},select:{priceType:true,price:true}}}})
-          report.push(samples)
+          report.push(await db.product.count({where:{prices:{some:{priceType:'promo_discount',price:{gt:0}},none:{priceType:'promo_retail',price:{gt:0}}}}}))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
