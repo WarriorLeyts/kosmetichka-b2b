@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Install Team product card and check published browser version'
+    if: github.event.head_commit.message == 'Hide one verified winter collection item from customer storefront'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,7 +21,7 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Verify Team product detail
+      - name: Update storefront visibility
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
@@ -30,22 +30,16 @@ jobs:
           ssh -i ~/.ssh/id_deploy -p "${PORT:-22}" -o ServerAliveInterval=30 "${USER:-root}@$HOST" 'bash -se' <<'SCRIPT'
           cd ~/kosmetichka-b2b
           node --env-file=.env --input-type=module <<'JS'
-          import {odataGet} from './scripts/onec-odata.js'
           import {PrismaClient} from '@prisma/client'
-          import crypto from 'node:crypto'
-          import zlib from 'node:zlib'
-          import fs from 'node:fs'
-          import {shopReserve,originalPerfumeCategories} from './scripts/wholesale-stock-policy.js'
-          import {loadCategoryCSettings} from './scripts/category-c-settings.js'
-          import {wholesaleAvailable} from './scripts/onec-helpers.js'
-          const db=new PrismaClient(),report=[]
-          import {execSync} from "node:child_process"
-          try {execSync('bash ~/ops/update-team-web.sh',{timeout:125000,stdio:'ignore'});report.push("installed")}catch(e){report.push(e.status)}
-          report.push(fs.readFileSync(process.env.HOME+'/kosmetichka-team-web/index.html','utf8').match(/entry-[a-f0-9]+.js/)?.[0])
-          const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
-          const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
-          for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
-          console.log('REPORT count',report.length)
+          const db=new PrismaClient()
+          const id=34769114, article="ГБ-00000725", name="Баркета для зимней коллекции SHIKstudio 2026"
+          await db.$transaction(async tx=>{
+          const changed=await tx.product.updateMany({where:{id,article,name,hidden:false},data:{hidden:true}})
+          const p=await tx.product.findFirst({where:{id,article,name},select:{id:true,hidden:true}})
+          if(!p?.hidden)throw Error('item mismatch')
+          if(changed.count)await tx.adminAuditLog.create({data:{userName:"Codex",action:"product.update",entity:"product",entityId:String(id),summary:"Скрыт с витрины по запросу владельца: "+name,before:{hidden:false},after:{hidden:true}}})
+          })
+          console.log("STOREFRONT_VISIBILITY_VERIFIED")
           await db.$disconnect()
           JS
           SCRIPT
