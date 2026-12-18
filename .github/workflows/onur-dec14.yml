@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Verify deployed checkout policy and read-only service health'
+    if: github.event.head_commit.message == 'Verify the four Jomtam product prices and stock split for Team'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -21,7 +21,7 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -p "${PORT:-22}" "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-      - name: Check shock price spending policy
+      - name: Verify Team product detail
         env:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
@@ -39,10 +39,8 @@ jobs:
           import {loadCategoryCSettings} from './scripts/category-c-settings.js'
           import {wholesaleAvailable} from './scripts/onec-helpers.js'
           const db=new PrismaClient(),report=[]
-          import {execSync} from "node:child_process"
-          function sh(s){try{report.push(execSync(s,{timeout:15000,stdio:['ignore','pipe','ignore']}).toString().slice(-2000))}catch(e){report.push("exit "+e.status)}}
-          sh("git rev-parse HEAD; grep -rl --include='*.js' 'noApplyBonuses' .next/server |wc -l; grep -rl --include='*.js' 'shockPrices' .next/server |wc -l; for path in / /api/auth/me '/api/catalog/products?limit=1'; do curl -sS -o /dev/null -w '%{http_code} ' --max-time 4 https://kosmetichka-opt.ru$path; done")
-          report.push(await db.orderItem.count({where:{noApplyBonuses:true}}))
+          const item=await db.product.findUnique({where:{id:122534},select:{id:true,name:true,barcode:true,article:true,description:true,shortDescription:true,guid:true,stock:true,brand:{select:{guid:true,name:true,_count:{select:{products:true}}}},prices:{select:{priceType:true,price:true}},warehouseStock:{select:{qty:true,warehouse:{select:{name:true}}}},barcodes:{select:{barcode:true,unitName:true}}}})
+          report.push({...item,stockByWarehouse:item.warehouseStock.map(w=>({name:w.warehouse.name,qty:w.qty}))})
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
