@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diagnose:
-    if: github.event.head_commit.message == 'Retry validated shock bonus build with scoped Node heap and verify live API'
+    if: github.event.head_commit.message == 'Verify deployed checkout policy and read-only service health'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -39,19 +39,10 @@ jobs:
           import {loadCategoryCSettings} from './scripts/category-c-settings.js'
           import {wholesaleAvailable} from './scripts/onec-helpers.js'
           const db=new PrismaClient(),report=[]
-          import {execFileSync} from "node:child_process"
-          const run=(cmd,args,opts={})=>execFileSync(cmd,args,{encoding:'utf8',timeout:390000,...opts})
-          const sha="dc03de4aaca3e7802694ee7e22f76f6c4b9ff47c"
-          if(run("git",["rev-parse","HEAD"]).trim()!==sha||run("git",["status","--porcelain","--untracked-files=no"]).trim())throw Error("deployment changed")
-          const source=fs.readFileSync(process.env.HOME+"/deploy.sh","utf8")
-          const script=source.replace("limited npm run build","limited env NODE_OPTIONS=--max-old-space-size=1030 npm run build").replace("git reset --hard origin/main","test $(git rev-parse origin/main) = "+sha)
-          if(!script.includes("limited env NODE_OPTIONS"))throw Error("unknown build")
-          const logfile=process.env.HOME+"/bonus-build-"+Date.now()+".log",fd=fs.openSync(logfile,"wx",0o600)
-          try{run("bash",["-c",script],{stdio:['ignore',fd,fd]});report.push("deployed")}catch(e){report.push("build failed",e.status)}
-          fs.closeSync(fd)
-          report.push(fs.readFileSync(logfile,"utf8").split("\n").filter(l=>/failed|error|Compiled|Finished|Generating static|online|Killed|Mark-Compact/i.test(l)).slice(-8).map(l=>l.slice(0,160)))
-          for(const path of ["/","/api/catalog/products?limit=1&lite=1","/api/auth/me"]){
-          try{report.push([path,run("curl",["-sS","--retry","3","--max-time","8","-o","/dev/null","-w","%{http_code}","https://kosmetichka-opt.ru"+path])])}catch{report.push("curl failure")}}
+          import {execSync} from "node:child_process"
+          function sh(s){try{report.push(execSync(s,{timeout:15000,stdio:['ignore','pipe','ignore']}).toString().slice(-2000))}catch(e){report.push("exit "+e.status)}}
+          sh("git rev-parse HEAD; grep -rl --include='*.js' 'noApplyBonuses' .next/server |wc -l; grep -rl --include='*.js' 'shockPrices' .next/server |wc -l; for path in / /api/auth/me '/api/catalog/products?limit=1'; do curl -sS -o /dev/null -w '%{http_code} ' --max-time 4 https://kosmetichka-opt.ru$path; done")
+          report.push(await db.orderItem.count({where:{noApplyBonuses:true}}))
           const key=crypto.randomBytes(32),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv)
           const result=Buffer.concat([crypto.publicEncrypt(Buffer.from('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUE0VitmUnBYMXJmdFRwZlJrWnphRQpSTFVic1pMOGY0c2ZYTXhjZXBQWEE1U25XV0MrNWVMdlJPUlBEVmQrcC82dENvY3ZxcFI1MFVQZ2V6ODlCeVo3Ck8wb0g1UGw3YnZJbUIyQ3F5Q1hwd01MVGh6WEYyRzAxM2RwVVRhTHl1aUE3Z0V0OGRKUEozZXFiWXNrVmVta1kKNUJCK2hsY1pyY2dyUS9IamVkbUtHYlY4eUdGSU5FRm9ubnRsMzVwbkw3UHN0Vkh0ckIrYlFtZ09DLzNmcHZ1bApWZVp0U0R3Q2x4a2ttZHlMQks4Z3BPK3hPTWNZUHNlTWNyS1ZDaEhpenlSaDlQSitpajRxdTFGMEpsWHhQUlNmCnZadnhoTElPL0xnRFhWYmpFWEUvS2RBR1g1L0hoTTNBK09LK2thWmdpZ3pleGFCUzZQMitoS1FsUitkZUhhdnMKQ1FJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==','base64'),key),iv,cipher.update(zlib.gzipSync(JSON.stringify(report))),cipher.final(),cipher.getAuthTag()]).toString('base64')
           for(let i=0;i<result.length;i+=2000)console.log('REPORTDATA',result.slice(i,i+2000))
