@@ -84,6 +84,33 @@ describe("calcLoyalty (MAXMA mocked)", () => {
 
   const retail = { phone: "89001234567", loyaltyCard: "2000123", priceType: "retail" };
 
+  it("shock only: no spending, accrual and promo eligibility remain", async () => {
+    const cart = lines.map(l => ({ ...l, noApplyBonuses: true }));
+    fetchMock.mockImplementationOnce(() => reply({ calculationResult: {
+      rows: [], bonuses: { applied: 50, collected: 11, maxToApply: 100 },
+    } }));
+    const r = await calcLoyalty({ customer: retail, lines: cart, applyBonuses: 100 });
+    expect(sent(0).calculationQuery).toMatchObject({ applyBonuses: 0, collectBonuses: "auto" });
+    expect(sent(0).calculationQuery.rows).toMatchObject([{ noApplyBonuses: true }, { noApplyBonuses: true }]);
+    expect(r.bonuses).toMatchObject({ applied: 0, collected: 11, maxToApply: 0 });
+    expect(r.bonusLines).toEqual([0, 0]);
+  });
+
+  it("mixed: cap both calculation and reservation and keep rounding off shock rows", async () => {
+    const cart = [{ ...lines[0], noApplyBonuses: true }, lines[1]];
+    fetchMock.mockImplementationOnce(() => reply({ calculationResult: {
+      rows: [{ id: "0", discounts: { bonuses: 30 } }], bonuses: { applied: 30, collected: 4, maxToApply: 100 },
+    } }));
+    const r = await calcLoyalty({ customer: retail, lines: cart, applyBonuses: 100 });
+    const query = setOrderQuery(cart, { customer: retail, applyBonuses: 100 });
+    expect(query).toEqual(sent(0).calculationQuery);
+    expect(query.applyBonuses).toBe(30);
+    expect(query.rows[0].noApplyBonuses).toBe(true);
+    expect(query.rows[1]).not.toHaveProperty("noApplyBonuses");
+    expect(r.bonuses).toMatchObject({ applied: 30, maxToApply: 30, collected: 4 });
+    expect(r.bonusLines).toEqual([0, 30]);
+  });
+
   it("spends what MAXMA applies and splits it per line", async () => {
     fetchMock.mockImplementationOnce(() =>
       reply({

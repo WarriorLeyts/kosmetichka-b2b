@@ -126,6 +126,7 @@ async function editItems(request: Request, { params }: { params: Promise<{ id: s
         data: {
           orderId,
           productId: l.productId,
+          noApplyBonuses: l.noApplyBonuses,
           giftBundleId: l.giftBundleId,
           giftRole: l.giftRole,
           productName: l.productName,

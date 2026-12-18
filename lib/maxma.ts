@@ -175,7 +175,7 @@ export async function getBonusHistory(card: string, offset = 0): Promise<{ items
 // ── Promo codes (v2 calculate-purchase / set-order) ─────────────────────────
 
 /** What a promo calculation needs from a priced cart line. */
-export type PromoLine = { sku: string; productName: string; price: number; quantity: number; total: number };
+export type PromoLine = { noApplyBonuses?: boolean; sku: string; productName: string; price: number; quantity: number; total: number };
 
 export type PromoResult = {
   applied: boolean;
@@ -409,6 +409,13 @@ export function bonusAmount(v: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+// Keep the full basket for accrual and promo codes. Only ordinary rows can fund spending.
+function spendLimit(lines: PromoLine[], promo: number[] = []) {
+  if (!lines.some(l => l.noApplyBonuses)) return Infinity;
+  return lines.reduce((sum, l, i) => sum + (l.noApplyBonuses ? 0 :
+    Math.max(0, Math.floor(l.total - (promo[i] ?? 0)))), 0);
+}
+
 /** v2 calculationQuery: promo code and/or bonuses; rows without automatic offers. */
 export function loyaltyCalculationQuery(
   lines: PromoLine[],
@@ -422,10 +429,11 @@ export function loyaltyCalculationQuery(
       id: String(i),
       product: { sku: l.sku, title: l.productName, blackPrice: l.price },
       qty: l.quantity,
+      ...(l.noApplyBonuses ? { noApplyBonuses: true } : {}),
       noOffer: true, // only promo code / bonuses: no automatic offers
     })),
     ...(q.promocode ? { promocode: q.promocode } : {}),
-    applyBonuses: withCard ? bonusAmount(q.applyBonuses) : 0,
+    applyBonuses: withCard ? Math.min(bonusAmount(q.applyBonuses), spendLimit(lines)) : 0,
     collectBonuses: withCard && q.collect ? "auto" : 0,
   };
 }
@@ -467,7 +475,7 @@ export async function calcLoyalty(o: LoyaltyOptions): Promise<LoyaltyResult> {
   const { lines } = o;
   const promocode = o.promocode?.trim() || null;
   const spendAllowed = o.spendAllowed ?? canSpendBonuses(o.customer);
-  let requested = spendAllowed ? bonusAmount(o.applyBonuses) : 0;
+  let requested = spendAllowed ? Math.min(bonusAmount(o.applyBonuses), spendLimit(lines)) : 0;
   let client = clientRef(o.customer);
   const card = client && "card" in client ? client.card : null;
 
@@ -528,7 +536,9 @@ export async function calcLoyalty(o: LoyaltyOptions): Promise<LoyaltyResult> {
     const want = Math.min(requested, Math.floor(num(b.applied)));
     const byId = new Map<string, number>();
     for (const row of Array.isArray(r.rows) ? r.rows : []) byId.set(String(row?.id), num(row?.discounts?.bonuses));
-    const split = splitBonusDiscount(lines.map((_, i) => byId.get(String(i)) ?? 0), want, lines.map((l) => l.total), promoLines);
+    const totals = lines.map(l => l.noApplyBonuses ? 0 : l.total);
+    const split = splitBonusDiscount(lines.map((_, i) => byId.get(String(i)) ?? 0),
+      Math.min(want, spendLimit(lines, promoLines)), totals, promoLines);
     bonusLines = split.lines;
     applied = split.discount;
   }
@@ -538,7 +548,7 @@ export async function calcLoyalty(o: LoyaltyOptions): Promise<LoyaltyResult> {
     promo,
     bonuses: {
       balance,
-      maxToApply: spendAllowed ? Math.max(0, Math.floor(num(b.maxToApply))) : 0,
+      maxToApply: spendAllowed ? Math.min(spendLimit(lines, promoLines), Math.max(0, Math.floor(num(b.maxToApply)))) : 0,
       applied,
       collected: Math.max(0, Math.floor(num(b.collected))),
       ...(b.error?.description && requested > 0 ? { error: String(b.error.description) } : {}),

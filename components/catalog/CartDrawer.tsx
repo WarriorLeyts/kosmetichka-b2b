@@ -16,7 +16,7 @@ import {
   minOrderFor,
 } from "@/lib/pricing";
 
-type CalcBonuses = { canSpend: boolean; balance: number | null; maxToApply: number; applied: number; collected: number };
+type CalcBonuses = { shockPrices?: boolean; canSpend: boolean; balance: number | null; maxToApply: number; applied: number; collected: number };
 type CalcResponse = {
   error?: string;
   subtotal: number;
@@ -476,6 +476,9 @@ export function CartDrawer() {
                   {/* MAXMA bonuses: spending — retail customers with a linked card; accrual — any linked card */}
                   {customer && bonuses && SITE_RETAIL_ENABLED && (
                     <div className="cart-bonuses">
+                      {bonuses.shockPrices && (
+                        <div className="cart-bonuses-hint">На товары из акции «Шок-цены» бонусы не списываются.</div>
+                      )}
                       {bonuses.canSpend && (
                         <label className={`cart-bonuses-toggle ${bonuses.maxToApply <= 0 ? "cart-bonuses-toggle--off" : ""}`}>
                           <input

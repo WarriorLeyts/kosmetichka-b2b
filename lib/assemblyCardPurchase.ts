@@ -6,7 +6,7 @@ import { CARD_PRODUCT_NAME, cardOrderComment, cardRegistration, isCardProduct } 
 import { findCardCatalogProduct } from "./cardCatalog";
 import { getCampaign } from "./campaignSettings";
 import { withFlatPrices } from "./utils";
-import { priceFor } from "./pricing";
+import { priceFor, promotionalPrice } from "./pricing";
 import { calcLoyalty, maxmaConfigured, maxmaPhone, setOrderQuery, type LoyaltyResult } from "./maxma";
 import { cardGivesDiscount } from "./discountCardRule";
 import { runOrderMaxmaTasks } from "./maxmaQueue";
@@ -47,7 +47,7 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
   const cardProduct = await findCardCatalogProduct();
   if (order.items.some(i => i.productId === cardProduct.id || isCardProduct({ name: i.productName }))) throw new CardPurchaseError("Карта уже добавлена в этот заказ.", 409);
   const campaign = await getCampaign();
-  const products = await prisma.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, guid: true, prices: { select: { priceType: true, price: true } } } });
+  const products = await prisma.product.findMany({ where: { id: { in: order.items.map(i => i.productId) } }, select: { id: true, guid: true, universalPromoRetail: true, prices: { select: { priceType: true, price: true } } } });
   const byId = new Map(products.map(p => [p.id, p]));
   const offer = freeCardOffer(order.items.map(i => ({ ...withFlatPrices(byId.get(i.productId) ?? { prices: [] }, campaign), giftBundleId: i.giftBundleId, giftRole: i.giftRole, quantity: i.quantity })), customer, campaign);
   const cardPrice = offer.cardPrice;
@@ -55,9 +55,12 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
   const lines = order.items.map(i => {
     const product = byId.get(i.productId);
     if (!product) throw new CardPurchaseError(`Не удалось найти актуальную цену товара «${i.productName}». Заказ не изменён.`, 409);
-    const price = storedBundlePrice(i) ?? Math.round(priceFor(withFlatPrices(product, campaign), "discount", Date.now(), campaign));
+    const flat = withFlatPrices(product, campaign);
+    const now = Date.now();
+    const price = storedBundlePrice(i) ?? Math.round(priceFor(flat, "discount", now, campaign));
+    const noApplyBonuses = !!i.giftBundleId || promotionalPrice(flat, "discount", now, campaign) !== null;
     if (!Number.isFinite(price) || (price <= 0 && !i.giftBundleId)) throw new CardPurchaseError(`Не найдена цена товара «${i.productName}». Заказ не изменён.`, 409);
-    return { sku: product.guid || String(i.productId), productName: i.productName, price, quantity: i.quantity, total: price * i.quantity };
+    return { noApplyBonuses, sku: product.guid || String(i.productId), productName: i.productName, price, quantity: i.quantity, total: price * i.quantity };
   });
   let calc: LoyaltyResult | null = null;
   if (lines.length && (order.promoCode || customer.loyaltyCard || order.bonusesApplied > 0)) {
@@ -82,7 +85,7 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
     await assertCanPurchaseCard({ id: customer.id, ...fresh }, tx, orderId);
     const result = await tx.order.updateMany({ where: { id: orderId, status: "assembly", updatedAt: order.updatedAt, oneCExportedAt: null, oneCSendingAt: null }, data: { total, discount, bonusesApplied: applied, bonusesCollected: collected, promoCode: promoApplied ? order.promoCode : null, priceTier: "discount", customerConfirmed: false, comment } });
     if (!result.count) throw new CardPurchaseError("Заказ изменился. Обновите его и повторите действие.", 409);
-    for (let i = 0; i < order.items.length; i++) await tx.orderItem.update({ where: { id: order.items[i].id }, data: { price: lines[i].price, total: lines[i].total, discount: discounts[i], bonusDiscount: bonusLines[i] } });
+    for (let i = 0; i < order.items.length; i++) await tx.orderItem.update({ where: { id: order.items[i].id }, data: { ...(!!order.items[i].noApplyBonuses !== lines[i].noApplyBonuses ? { noApplyBonuses: lines[i].noApplyBonuses } : {}), price: lines[i].price, total: lines[i].total, discount: discounts[i], bonusDiscount: bonusLines[i] } });
     await tx.orderItem.create({ data: { orderId, productId: cardProduct.id, productName: CARD_PRODUCT_NAME, quantity: 1, price: cardPrice, total: cardPrice } });
     await tx.customer.update({ where: { id: customer.id }, data: { loyaltyAutoLinkDisabled: false } });
     // Store the external sync task with the prices, so no committed change loses its MAXMA update.

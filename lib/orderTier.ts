@@ -2,7 +2,7 @@ import { storedBundlePrice } from "./perfumeBundle";
 import { getCampaign } from "./campaignSettings";
 import { withFlatPrices } from "./utils";
 import { prisma } from "@/lib/prisma";
-import { bigWholesaleMinOrder, wholesaleMinOrder, cartPriceTier, priceFor, resolveCustomerPriceType, type PriceType } from "@/lib/pricing";
+import { bigWholesaleMinOrder, wholesaleMinOrder, cartPriceTier, priceFor, promotionalPrice, resolveCustomerPriceType, type PriceType } from "@/lib/pricing";
 import { CARD_PRICE, CARD_PRODUCT_NAME, isCardProduct } from "./cardPurchase";
 import { cardGivesDiscount } from "./discountCardRule";
 
@@ -63,8 +63,14 @@ export async function repriceOrder(orderId: number): Promise<{ from: PriceType; 
   await prisma.$transaction([
     ...order.items.map((i) => {
       const f = flat.get(i.productId);
-      const price = storedBundlePrice(i) ?? (retailPurchase && (cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME) ? i.price === 0 ? 0 : CARD_PRICE : f ? Math.round(priceFor(f, to, Date.now(), campaign)) || i.price : i.price);
-      return prisma.orderItem.update({ where: { id: i.id }, data: { price, total: price * i.quantity } });
+      const now = Date.now();
+      const price = storedBundlePrice(i) ?? (retailPurchase && (cardIds.has(i.productId) || i.productName === CARD_PRODUCT_NAME) ? i.price === 0 ? 0 : CARD_PRICE : f ? Math.round(priceFor(f, to, now, campaign)) || i.price : i.price);
+      const noApplyBonuses = retailPurchase && f && !i.giftBundleId
+        ? promotionalPrice(f, to, now, campaign) !== null : !!i.noApplyBonuses;
+      return prisma.orderItem.update({ where: { id: i.id }, data: {
+        price, total: price * i.quantity,
+        ...(noApplyBonuses !== !!i.noApplyBonuses ? { noApplyBonuses } : {}),
+      } });
     }),
     prisma.order.update({ where: { id: orderId }, data: { priceTier: to, ...(retailPurchase && !hasPurchase ? { comment: order.comment?.split("\n").filter(line => !line.startsWith(registrationPrefix)).join("\n") || null } : {}) } }),
   ]);

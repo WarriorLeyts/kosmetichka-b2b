@@ -188,7 +188,7 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
         customer: { select: { phone: true, loyaltyCard: true, priceType: true } },
         items: {
           orderBy: { id: "asc" },
-          select: { id: true, productId: true, productName: true, price: true, quantity: true, total: true, discount: true, bonusDiscount: true },
+          select: { id: true, productId: true, productName: true, price: true, quantity: true, total: true, discount: true, bonusDiscount: true, noApplyBonuses: true },
         },
       },
     });
@@ -208,6 +208,7 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
     });
     const guidById = new Map(products.map((p) => [p.id, p.guid]));
     const lines: PromoLine[] = items.map((i) => ({
+      ...(i.noApplyBonuses ? { noApplyBonuses: true } : {}),
       sku: guidById.get(i.productId) || String(i.productId),
       productName: i.productName,
       price: i.price,

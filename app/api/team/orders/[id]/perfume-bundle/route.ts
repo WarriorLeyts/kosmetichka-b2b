@@ -63,7 +63,7 @@ async function replace(request: Request, context: Context) {
       await tx.orderItem.deleteMany({ where: { orderId: id, id: { in: ids } } });
       for (let slot = 0; slot < 3; slot++) {
         const p = selected[slot]!, previous = rows[slot];
-        await tx.orderItem.create({ data: { orderId: id, productId: p.id, productName: p.name, barcode: p.barcode, quantity: packs, price: previous.price, total: packs * previous.price, discount: previous.discount, bonusDiscount: previous.bonusDiscount, giftBundleId: body.data.group, giftRole: previous.giftRole, warehouseQty: Prisma.DbNull } });
+        await tx.orderItem.create({ data: { orderId: id, productId: p.id, productName: p.name, barcode: p.barcode, quantity: packs, price: previous.price, total: packs * previous.price, discount: previous.discount, bonusDiscount: previous.bonusDiscount, noApplyBonuses: previous.noApplyBonuses, giftBundleId: body.data.group, giftRole: previous.giftRole, warehouseQty: Prisma.DbNull } });
       }
       const after = await tx.orderItem.findMany({ where: { orderId: id }, orderBy: { id: "asc" } });
       const changes = diffLines(order.items, after);

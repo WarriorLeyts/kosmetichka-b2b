@@ -468,6 +468,8 @@ model OrderItem {
   discount    Int     @default(0)
   // Discount from spent MAXMA bonuses for this line, whole roubles (to pay = total - discount - bonusDiscount)
   bonusDiscount Int   @default(0)
+  /// Snapshot of the bonus spending restriction at the time the line was priced.
+  noApplyBonuses Boolean @default(false)
 
   /// Atomic 1+2 bundle, priced on the server: paid 999, two gifts 0.
   giftBundleId String?

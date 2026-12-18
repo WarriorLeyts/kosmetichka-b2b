@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { orderSums } from "@/lib/orderPricing";
-import { priceFor } from "@/lib/pricing";
+import { priceFor, promotionalPrice } from "@/lib/pricing";
 import { orderTier, repriceOrder } from "@/lib/orderTier";
 import { isMaxmaOrder, loyaltyResponse, recalcOrderLoyalty } from "@/lib/maxmaOrders";
 import { changeChatMessage, logOrderChanges, orderChanges, summarizeRows } from "@/lib/orderChanges";
@@ -104,6 +104,7 @@ async function editItems(request: NextRequest, { params }: Props) {
   // customer's catalogue price (by their price type) — whatever price the screen sent is ignored.
   const origPrice = new Map(order.items.map((i) => [i.id, i.price]));
   for (const u of updates) u.price = origPrice.get(u.id) ?? 0;
+  const shockProducts = new Set<number>();
   if (newItems.length > 0) {
     // at the order's current prices («Опт»: by its sum); repriceOrder below moves every line if the sum crosses 5 000 / 50 000 ₽
     const type = orderTier(order);
@@ -118,9 +119,10 @@ async function editItems(request: NextRequest, { params }: Props) {
       if (!p) return NextResponse.json({ error: `Товар ${ni.productId} не найден` }, { status: 400 });
       if (isCardProduct(p) || p.name === CARD_PRODUCT_NAME) return NextResponse.json({ error: "Для покупки карты используйте кнопку «Добавить карту Косметичка» и укажите данные владельца." }, { status: 400 });
       const pm = Object.fromEntries(p.prices.map((x) => [x.priceType, Number(x.price)]));
-      const price = Math.round(
-        priceFor({ universalPromoRetail: p.universalPromoRetail, franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale }, type, Date.now(), campaign)
-      );
+      const flat = { universalPromoRetail: p.universalPromoRetail, franchisePrice: pm.franchise ?? pm["франшиза"], retailPrice: pm.retail, discountPrice: pm.discount, wholesalePrice: pm.wholesale, bigWholesalePrice: pm.big_wholesale, promoRetailPrice: pm.promo_retail, promoDiscountPrice: pm.promo_discount, promoWholesalePrice: pm.promo_wholesale, promoBigWholesalePrice: pm.promo_big_wholesale };
+      const now = Date.now();
+      const price = Math.round(priceFor(flat, type, now, campaign));
+      if (promotionalPrice(flat, type, now, campaign) !== null) shockProducts.add(p.id);
       if (!price && type !== "franchise") return NextResponse.json({ error: `Цена для товара «${p.name}» не найдена` }, { status: 400 });
       ni.price = price;
       // name and barcode from the catalogue (what reaches invoices and 1C), never from the request
@@ -212,6 +214,7 @@ async function editItems(request: NextRequest, { params }: Props) {
       data: {
         orderId,
         productId: ni.productId,
+        noApplyBonuses: shockProducts.has(ni.productId),
         productName: ni.productName,
         barcode: ni.barcode ?? null,
         quantity: qty,

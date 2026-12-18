@@ -10,7 +10,7 @@ import { getCampaign } from "./campaignSettings";
 import { variantImageUrl } from "./assortment";
 import { CARD_PRICE, CARD_PRODUCT_NAME, cardRegistration, isCardProduct } from "./cardPurchase";
 import { prisma } from "@/lib/prisma";
-import { calculateCart, priceFor, type PriceType, type CartPricing } from "@/lib/pricing";
+import { calculateCart, priceFor, promotionalPrice, type PriceType, type CartPricing } from "@/lib/pricing";
 import { customerStock, withFlatPrices } from "@/lib/utils";
 import { freeCardOffer, FreeCardUnavailableError } from "./freeCardPromotion";
 
@@ -31,6 +31,7 @@ export type OrderItemInput = {
 
 /** A cart line priced server-side — the OrderItem data (plus `sku` for MAXMA). */
 export type PricedLine = {
+  noApplyBonuses?: boolean;
   giftBundleId?: string;
   giftRole?: "paid" | "gift";
   productId: number;
@@ -182,6 +183,7 @@ export async function priceOrder(
 
     return {
       ...bundles[index],
+      ...(promotionalPrice(cartForPricing[index], appliedPriceType, now, campaign) !== null ? { noApplyBonuses: true } : {}),
       productId: product.id,
       productName: isCardProduct(product) ? CARD_PRODUCT_NAME : product.name,
       barcode: product.barcode || null,

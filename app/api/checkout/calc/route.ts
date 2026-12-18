@@ -129,7 +129,8 @@ export async function POST(request: Request) {
   const b = calc.bonuses;
   const room = Math.max(0, Math.floor(pricing.total - (promo?.discount ?? 0) - minOrderFor(customer, minimumItems)));
   const bonuses = b
-    ? { canSpend, balance: b.balance, maxToApply: Math.min(b.maxToApply, room), applied: b.applied, collected: b.collected }
+    ? { canSpend: canSpend && lines.some(l => !l.noApplyBonuses && l.total > 0),
+        ...(canSpend && lines.some(l => l.noApplyBonuses) ? { shockPrices: true } : {}), balance: b.balance, maxToApply: Math.min(b.maxToApply, room), applied: b.applied, collected: b.collected }
     : null;
   return NextResponse.json({
     ...automatic,

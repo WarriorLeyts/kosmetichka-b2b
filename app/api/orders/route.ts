@@ -260,9 +260,9 @@ async function createOrder(request: Request) {
           // MAXMA reserved another amount: the order takes MAXMA's amount (never more than asked)
           const adopted = adoptReservedBonuses({
             reserved: r.applied,
-            requested: applyBonuses,
-            bonusRows: r.bonusRows,
-            lineTotals: orderItems.map((it) => it.total),
+            requested: netLines.some(l => l.noApplyBonuses) ? bonusesApplied : applyBonuses,
+            bonusRows: mapped.map(idx => idx < 0 ? 0 : r.bonusRows[idx] ?? 0),
+            lineTotals: orderItems.map((it, i) => mapped[i] < 0 || it.noApplyBonuses ? 0 : it.total),
             promoLines: orderItems.map((it) => it.discount ?? 0),
           });
           if (!adopted || linesTotal - promoDiscount - adopted.applied < minimum) {

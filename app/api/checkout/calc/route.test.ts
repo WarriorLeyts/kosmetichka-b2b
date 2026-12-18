@@ -68,6 +68,15 @@ describe("card purchase quotes", () => {
 });
 
 describe("restored retail bonus spending", () => {
+  it.each(["retail", "discount"])("disables spending on %s shock prices from 1C", async priceType => {
+    db.customer.findUnique.mockResolvedValue({ id: 1, priceType, phone: "89991234567", loyaltyCard: "9000123" });
+    db.product.findMany.mockResolvedValue([product(1, { retail: 2000, discount: 1800, promo_retail: 1500 })]);
+    loyalty.calcLoyalty.mockResolvedValue({ promo: null, bonuses: { balance: 900, maxToApply: 0, applied: 0, collected: 45 } });
+    const res = await POST(request({ items: [{ id: 1, quantity: 1, noApplyBonuses: false }] }));
+    expect(await res.json()).toMatchObject({ total: 1500, bonuses: { canSpend: false, shockPrices: true, maxToApply: 0, collected: 45 } });
+    expect(loyalty.calcLoyalty).toHaveBeenCalledWith(expect.objectContaining({ lines: [expect.objectContaining({ noApplyBonuses: true })] }));
+  });
+
   it.each(["retail", "discount"])("shows bonus accrual and caps %s spending at the 1000 minimum", async (priceType) => {
     db.customer.findUnique.mockResolvedValue({ id: 1, priceType, phone: "89991234567", loyaltyCard: "9000123" });
     db.product.findMany.mockResolvedValue([product(1, { retail: 1500, discount: 1500 })]);
