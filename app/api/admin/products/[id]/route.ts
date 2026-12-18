@@ -1,3 +1,6 @@
+import { getCampaign } from "@/lib/campaignSettings";
+import { promotionalPrice } from "@/lib/pricing";
+import { withFlatPrices } from "@/lib/utils";
 import { NextRequest } from "next/server";
 import { productJson } from "@/lib/productResponse";
 import { cookies } from "next/headers";
@@ -28,6 +31,10 @@ export async function GET(
       guid: true,
       stock: true,
       categoryCMega: true,
+      brand: { select: { name: true, guid: true, _count: { select: { products: true } } } },
+      shortDescription: true, description: true, features: true, usage: true,
+      composition: true, country: true, skinType: true, specs: true,
+      universalPromoRetail: true,
       images: { select: { id: true, path: true } },
       // read only: prices come from 1C (the staff app shows all four)
       prices: { select: { priceType: true, price: true } },
@@ -41,5 +48,12 @@ export async function GET(
   const barcodes = await prisma.productBarcode
     .findMany({ where: { productGuid: product.guid }, select: { barcode: true, unitName: true }, orderBy: { barcode: "asc" } })
     .catch(() => []);
-  return productJson({ product: { ...product, stockByWarehouse, barcodes } });
+  const campaign = await getCampaign();
+  const flat = withFlatPrices(product, campaign);
+  const now = Date.now();
+  const promoPrices = Object.fromEntries(
+    (["retail", "discount", "wholesale", "big_wholesale"] as const)
+      .map(type => [type, promotionalPrice(flat, type, now, campaign)])
+  );
+  return productJson({ product: { ...product, stockByWarehouse, barcodes, promoPrices } });
 }
