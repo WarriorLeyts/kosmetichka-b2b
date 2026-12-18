@@ -97,3 +97,22 @@ it("preserves Moscow calendar summary scope for a status drilldown", async () =>
  expect(query.where.createdAt.gte.toISOString()).toMatch(/T21:00:00.000Z$/);
  expect(query.where.createdAt.lte).toBeInstanceOf(Date);
 });
+
+describe("order number search", () => {
+  it.each(["496", "№ 496", "#496", "Заказ № 000496"])("matches %s in the list and totals", async q => {
+    who.role = "manager";
+    if (q === "496") db.order.count.mockResolvedValueOnce(1);
+    const r = await request("customer=" + encodeURIComponent(q));
+    expect(r.status).toBe(200);
+    const scope = { id: 496, AND: [{ customer: { manager: "allowed" } }, {}] };
+    expect(db.order.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining(scope) }));
+    expect(db.order.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: scope }));
+    if (q === "496") expect(db.order.count).toHaveBeenNthCalledWith(1, { where: scope });
+  });
+
+  it.each(["496", "79991234567"])("retains customer lookup for %s without a visible order", async q => {
+    await request("customer=" + q);
+    const args = db.order.findMany.mock.calls[0][0] as { where: unknown };
+    expect(args.where).toMatchObject({ customer: { OR: expect.arrayContaining([{ phone: { contains: q } }, { inn: { contains: q } }]) } });
+  });
+});

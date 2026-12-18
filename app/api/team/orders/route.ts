@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
   const dates = parseOrderDates(sp);
   if ("error" in dates) return NextResponse.json({ error: dates.error }, { status: 400 });
   const { businessToday, date: selectedDate, dateFrom, dateTo } = dates;
-  const customerSearch = sp.get("customer") || "";
+  const customerSearch = sp.get("customer")?.trim() || "";
   const selectedStatus = sp.get("status") || "";
   const page = parsePage(sp.get("page"));
 
@@ -50,17 +50,27 @@ export async function GET(request: NextRequest) {
   const scope: Prisma.OrderWhereInput = {
     AND: [mine, typeWhere],
     ...(summaryPeriod ? { createdAt: dashboardRange(summaryPeriod).createdAt } : dates.createdAt ? { createdAt: dates.createdAt } : {}),
-    customer: customerSearch
-      ? {
-          OR: [
-            { name: { contains: customerSearch, mode: "insensitive" } },
-            { companyName: { contains: customerSearch, mode: "insensitive" } },
-            { phone: { contains: customerSearch } },
-            { inn: { contains: customerSearch } },
-          ],
-        }
-      : undefined,
   };
+  // A bare number can also be part of a phone or tax ID. Prefer an exact
+  // order only if it is visible within this staff member's current filters.
+  const number = /^((?:заказ\s*)?[№#]?\s*)([0-9]+)$/i.exec(customerSearch);
+  const id = number ? Number(number[2]) : 0;
+  const explicit = Boolean(number?.[1]);
+  const validId = id > 0 && id <= 2147483647;
+  if (explicit) {
+    scope.id = validId ? id : { in: [] };
+  } else if (validId && await prisma.order.count({ where: { ...scope, id } })) {
+    scope.id = id;
+  } else if (customerSearch) {
+    scope.customer = {
+      OR: [
+        { name: { contains: customerSearch, mode: "insensitive" } },
+        { companyName: { contains: customerSearch, mode: "insensitive" } },
+        { phone: { contains: customerSearch } },
+        { inn: { contains: customerSearch } },
+      ],
+    };
+  }
   const where: Prisma.OrderWhereInput = { ...scope, status: selectedStatus || undefined };
 
   const [totalCount, orders, todayCounts, scopeGroups, confirmedCount] = await Promise.all([
