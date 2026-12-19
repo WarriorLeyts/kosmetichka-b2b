@@ -4,7 +4,7 @@ import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
 import { ANGIOPHARM_ID, angiopharmWhere, angiopharmGranted, hiddenBrandIds, visibleBrandsWhere } from "@/lib/brandVisibility";
 import { getCampaign } from "@/lib/campaignSettings";
 import type { Campaign } from "@/lib/campaign";
-import { promotionProductsWhere } from "@/lib/promotionProducts";
+import { promotionProductsWhere, withPromotionLabel } from "@/lib/promotionProducts";
 import { NextResponse } from "next/server";
 import { productSearchWhere } from "@/lib/productSearch";
 import { cookies } from "next/headers";
@@ -266,7 +266,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   // «Новинка» / «Снова в наличии» on the cards (lib/arrivals.ts): what came in 10 days and this customer can buy
   const arrLabels = await arrivalLabels(wholesale, customerId, isStaff);
   const applyPrices = (product: any) => {
-    const flat = withArrivalLabel(withFlatPrices(product, campaign, priceType === "franchise" || !!staff), arrLabels);
+    const flat = withArrivalLabel(withFlatPrices(withPromotionLabel(product, shownType, campaign), campaign, priceType === "franchise" || !!staff), arrLabels);
     if (!isAuthenticated) return maskGuestPrices(flat);
     return wholesale ? { ...flat, stock: customerStock(flat.stock, priceType, product.wholesaleStock) } : flat;
   };
