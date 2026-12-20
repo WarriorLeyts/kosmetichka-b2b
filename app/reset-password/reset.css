@@ -1,0 +1,70 @@
+.customer-login {
+  --field: #665376;
+  --link: #7020b1;
+  --top: env(safe-area-inset-top, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+  position: fixed; inset: 0; overflow: auto; overscroll-behavior: contain;
+  color: #665370; text-align: center; font: 14px Arial, sans-serif;
+  background: radial-gradient(ellipse at 100% 0%, #e0cafe, transparent 49%), radial-gradient(ellipse at 0 38%, #ffe4f2, transparent 42%), linear-gradient(#fff, #f8f3ff 78%, #f0e2fd);
+}
+.customer-login[data-dark=true] {
+  --field: white;
+  --link: #f4dfff;
+  color: #f4dfff; color-scheme: dark;
+  background: radial-gradient(ellipse at 100% 20%, #ef419a, transparent 42%), radial-gradient(ellipse at 0 15%, #912aff, transparent 54%), linear-gradient(160deg, #451384, #200d34 66%, #4a1150);
+}
+.login-content {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  position: relative; height: 100%; box-sizing: border-box;
+  padding: 0 17px calc(var(--bottom) + clamp(8px,4dvh,35px));
+}
+.customer-login canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.customer-login button {
+  appearance: none; background: transparent; padding: 0; border: 0; color: var(--link); cursor: pointer;
+  font: inherit; min-height: 44px; min-width: 44px; touch-action: manipulation;
+}
+.customer-login button:active { opacity: .7; }
+.customer-login .login-back { position: absolute; top: calc(var(--top) + 18px); left: 15px; border-radius: 50%; background: #fffd; }
+.customer-login[data-dark=true] .login-back { background: #ffffff17; }
+.auth-sky { position: relative; flex: 1 0 0px; width: calc(100% + 34px); min-height: calc(var(--top) + 62px); }
+.login-body { flex: none; display: flex; flex-direction: column; width: min(100%, 390px); position: relative; }
+.customer-login form, .customer-login .auth-panel {
+  margin-top: 37px; border-radius: 30px; padding: 27px 19px 10px;
+  background: linear-gradient(140deg,#ffffff98,#ffffff54); border: 1px solid #fffe;
+  box-shadow: 0 12px 32px #7334960e; backdrop-filter: blur(20px);
+}
+.customer-login[data-dark=true] form, .customer-login[data-dark=true] .auth-panel { background: linear-gradient(135deg,#ffffff25,#ffffff08); border-color: #ffffff36; }
+.login-field, .customer-login button[type=submit] {
+  display: flex; align-items: center; gap: 12px; height: 54px; border-radius: 27px;
+  padding: 0 19px; box-sizing: border-box; border: 1px solid #e4d7f0; background: #f6effcc9;
+}
+.login-field + .login-field { margin-top: 12px; }
+.customer-login[data-dark=true] .login-field { background: #1a053849; border-color: #ffffff26; }
+.login-field:focus-within { outline: 2px solid #b479ff; outline-offset: 2px; }
+.login-field input { outline: none; background: transparent; border: 0; padding: 0; height: 100%; flex: 1; min-width: 0; font: 16px Arial, sans-serif; color: var(--field); }
+.login-field input::placeholder { color: inherit; opacity: 1; font-size: 15px; }
+.login-field button { margin-right: -12px; }
+.customer-login button[type=submit] {
+  margin: 19px 0 3px; justify-content: center; width: 100%; font-size: 17px; font-weight: bold;
+  color: #7c1bc2; background: white; border-color: #e8d6ff; box-shadow: 0 4px 16px #8718ac18;
+}
+.customer-login [role=alert] { margin-top: 12px; color: #a50e42; overflow-wrap: anywhere; }
+.customer-login[data-dark=true] [role=alert] { color: #ffe2ed; }
+.login-register { margin-top: 27px; }
+.login-register button { font-weight: bold; margin-left: 4px; color: #7925d6; }
+.customer-login[data-dark=true] .login-register button { color: white; }
+@media (min-height: 950px) { .login-content { padding-bottom: calc(var(--bottom) + 12dvh); } }
+.customer-login h1 { margin: 0; color: #281330; font: bold 24px/1.2 Arial,sans-serif; letter-spacing: -.6px; }
+.customer-login[data-dark=true] h1 { color: white; }
+.customer-login p { margin: 9px auto 21px; font-size: 15px; line-height: 1.4; max-width: 310px; }
+ .customer-login .auth-panel, .customer-login form { padding-bottom: 24px; }
+.customer-login a, .customer-login button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; font-weight: bold; color: var(--link); }
+.customer-login .reset-logo { color: #7925d6; font: 24px/30px Arial,sans-serif; padding-top: 12px; letter-spacing: .17em; }
+.customer-login[data-dark=true] .reset-logo { color: white; }
+.reset-logo span { position: relative; }
+.reset-logo span::before { content: ""; position: absolute; top: -13px; left: 1px; width: 15px; height: 15px; background: #e8202a; mask: url(data:image/png;base64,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) center/contain no-repeat; }
+@media (max-height: 650px) {
+  .customer-login form, .customer-login .auth-panel { margin-top: 16px; padding-top: 16px; }
+  .customer-login .login-register { margin-top: 6px; }
+  .customer-login .login-content { padding-bottom: calc(var(--bottom) + 6px); }
+}
