@@ -9,6 +9,7 @@ import { withFlatPrices } from "./utils";
 import { priceFor, promotionalPrice } from "./pricing";
 import { calcLoyalty, maxmaConfigured, maxmaPhone, setOrderQuery, type LoyaltyResult } from "./maxma";
 import { cardGivesDiscount } from "./discountCardRule";
+import { originalBonusCard } from "./maxmaOrders";
 import { runOrderMaxmaTasks } from "./maxmaQueue";
 import { logOrderChanges } from "./orderChanges";
 import { freeCardOffer } from "./freeCardPromotion";
@@ -63,9 +64,16 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
     return { noApplyBonuses, sku: product.guid || String(i.productId), productName: i.productName, price, quantity: i.quantity, total: price * i.quantity };
   });
   let calc: LoyaltyResult | null = null;
-  if (lines.length && (order.promoCode || customer.loyaltyCard || order.bonusesApplied > 0)) {
+  const limit = order.bonusSpendLimit ?? order.bonusesApplied;
+  if (limit > 0) {
+    const original = await originalBonusCard(orderId);
+    if (!customer.loyaltyCard || (original && original !== customer.loyaltyCard.trim())) {
+      throw new CardPurchaseError("Карта клиента изменилась. Проверьте списание бонусов перед добавлением карты.", 409);
+    }
+  }
+  if (lines.length && (order.promoCode || customer.loyaltyCard || limit > 0)) {
     if (!maxmaConfigured()) throw new CardPurchaseError("MAXMA недоступна. Нельзя точно пересчитать скидки и бонусы. Заказ не изменён.", 503);
-    try { calc = await calcLoyalty({ customer, lines, promocode: order.promoCode, applyBonuses: order.bonusesApplied }); }
+    try { calc = await calcLoyalty({ customer, lines, promocode: order.promoCode, applyBonuses: limit, ...(limit > 0 ? { reservationOrderId: orderId } : {}) }); }
     catch { throw new CardPurchaseError("MAXMA не ответила. Карта не добавлена, заказ не изменён. Повторите попытку.", 502); }
   }
   const promoApplied = !!order.promoCode && !!calc?.promo?.applied && (calc.promo.discount ?? 0) > 0;
@@ -83,13 +91,13 @@ export async function purchaseAssemblyCard(orderId: number, rawRegistration: unk
     const fresh = await tx.customer.findUnique({ where: { id: customer.id }, select: { phone: true, priceType: true, loyaltyCard: true, maxmaDiscount: true } });
     if (!fresh || fresh.phone !== customer.phone || fresh.priceType !== customer.priceType || fresh.loyaltyCard !== customer.loyaltyCard || fresh.maxmaDiscount !== customer.maxmaDiscount) throw new CardPurchaseError("Данные клиента изменились. Обновите заказ и повторите.", 409);
     await assertCanPurchaseCard({ id: customer.id, ...fresh }, tx, orderId);
-    const result = await tx.order.updateMany({ where: { id: orderId, status: "assembly", updatedAt: order.updatedAt, oneCExportedAt: null, oneCSendingAt: null }, data: { total, discount, bonusesApplied: applied, bonusesCollected: collected, promoCode: promoApplied ? order.promoCode : null, priceTier: "discount", customerConfirmed: false, comment } });
+    const result = await tx.order.updateMany({ where: { id: orderId, status: "assembly", updatedAt: order.updatedAt, oneCExportedAt: null, oneCSendingAt: null }, data: { total, discount, ...(limit > 0 ? { bonusSpendLimit: limit } : {}), bonusesApplied: applied, bonusesCollected: collected, promoCode: promoApplied ? order.promoCode : null, priceTier: "discount", customerConfirmed: false, comment } });
     if (!result.count) throw new CardPurchaseError("Заказ изменился. Обновите его и повторите действие.", 409);
     for (let i = 0; i < order.items.length; i++) await tx.orderItem.update({ where: { id: order.items[i].id }, data: { ...(!!order.items[i].noApplyBonuses !== lines[i].noApplyBonuses ? { noApplyBonuses: lines[i].noApplyBonuses } : {}), price: lines[i].price, total: lines[i].total, discount: discounts[i], bonusDiscount: bonusLines[i] } });
     await tx.orderItem.create({ data: { orderId, productId: cardProduct.id, productName: CARD_PRODUCT_NAME, quantity: 1, price: cardPrice, total: cardPrice } });
     await tx.customer.update({ where: { id: customer.id }, data: { loyaltyAutoLinkDisabled: false } });
     // Store the external sync task with the prices, so no committed change loses its MAXMA update.
-    if (maxmaConfigured() && (promoApplied || applied > 0 || collected > 0)) await tx.maxmaTask.create({ data: { orderId, action: "set", payload: setOrderQuery(lines, { customer, promocode: promoApplied ? order.promoCode : null, applyBonuses: applied }) as unknown as Prisma.InputJsonValue } });
+    if (maxmaConfigured() && (promoApplied || limit > 0 || applied > 0 || collected > 0)) await tx.maxmaTask.create({ data: { orderId, action: "set", payload: setOrderQuery(lines, { customer, promocode: promoApplied ? order.promoCode : null, applyBonuses: applied }) as unknown as Prisma.InputJsonValue } });
     else if (maxmaConfigured() && (order.promoCode || order.bonusesApplied > 0 || order.bonusesCollected > 0)) await tx.maxmaTask.create({ data: { orderId, action: "cancel" } });
     await tx.adminAuditLog.create({ data: { userId: staff.id, userName: staff.login, action: "order.card-purchase", entity: "order", entityId: String(orderId), summary: "Добавлена карта «Косметичка» и пересчитан заказ", before: { total: order.total, priceTier: order.priceTier }, after: { total, priceTier: "discount", cardPrice } } });
     await tx.orderMessage.create({ data: { orderId, source: "customer", userId: staff.id, isFromPicker: true, text: `Добавлена карта «Косметичка» ${cardPrice === 0 ? "бесплатно по акции" : `за ${cardPrice} ₽`}. Товары пересчитаны по скидочным ценам. Было: ${order.total} ₽. Стало с картой: ${total} ₽.` } });

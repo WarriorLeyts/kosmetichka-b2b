@@ -18,6 +18,7 @@ const db = vi.hoisted(() => ({
   customer: { findUnique: vi.fn(), update: vi.fn(async () => ({})) },
   product: { findMany: vi.fn() },
   order: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn(async () => null) },
+  maxmaTask: { create: vi.fn() },
   $queryRaw: vi.fn(),
   orderItem: { findMany: vi.fn(async () => []), update: vi.fn() },
   $transaction: vi.fn(),
@@ -223,7 +224,10 @@ describe("MAXMA bonuses", () => {
     const r = await order({ items: [{ id: 1, quantity: 2 }], applyBonuses: 100 });
     expect(r.status).toBe(200);
     expect(maxma.setLoyaltyOrderQuery).toHaveBeenCalledTimes(1);
-    expect(created?.data.bonusesApplied).toBe(100);
+    expect(created?.data).toMatchObject({ bonusesApplied: 100, bonusSpendLimit: 100 });
+    expect(db.maxmaTask.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      action: "set", status: "done", payload: expect.objectContaining({ client: { card: "9000123" } }),
+    }) });
     // «Розница» with a linked card is priced at «Скидка по карте» (lib/siteMode.ts pricingCustomer)
     expect((await r.json()).total).toBe(2010 - 100);
   });

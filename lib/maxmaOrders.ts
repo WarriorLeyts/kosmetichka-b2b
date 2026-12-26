@@ -17,12 +17,12 @@ import { PROMO_NOT_FOR_ITEMS } from "@/lib/promo";
  * or an expected accrual.
  */
 export const MAXMA_ORDER_WHERE = {
-  OR: [{ promoCode: { not: null } }, { bonusesApplied: { gt: 0 } }, { bonusesCollected: { gt: 0 } }],
+  OR: [{ bonusSpendLimit: { gt: 0 } }, { promoCode: { not: null } }, { bonusesApplied: { gt: 0 } }, { bonusesCollected: { gt: 0 } }],
 };
 
 /** The order is registered in MAXMA (same rule as MAXMA_ORDER_WHERE). */
-export function isMaxmaOrder(o: { promoCode?: string | null; bonusesApplied?: number | null; bonusesCollected?: number | null }) {
-  return Boolean(o.promoCode) || (o.bonusesApplied ?? 0) > 0 || (o.bonusesCollected ?? 0) > 0;
+export function isMaxmaOrder(o: { bonusSpendLimit?: number | null; promoCode?: string | null; bonusesApplied?: number | null; bonusesCollected?: number | null }) {
+  return (o.bonusSpendLimit ?? 0) > 0 || Boolean(o.promoCode) || (o.bonusesApplied ?? 0) > 0 || (o.bonusesCollected ?? 0) > 0;
 }
 
 /** POST /api/orders: 409 when spent bonuses couldn't be reserved in MAXMA (the order is not created). */
@@ -156,13 +156,20 @@ export function loyaltyResponse(r: LoyaltyRecalcResult | null) {
 
 const sum = (a: number[]) => a.reduce((s, x) => s + x, 0);
 
-type RecalcItem = { id: number; total: number; discount: number; bonusDiscount: number };
+export async function originalBonusCard(orderId: number) {
+  const first = await prisma.maxmaTask.findFirst({
+    where: { orderId, action: "set" }, orderBy: { id: "asc" }, select: { payload: true },
+  });
+  return (first?.payload as { client?: { card?: string } } | null)?.client?.card;
+}
+
+type RecalcItem = { noApplyBonuses?: boolean; id: number; total: number; discount: number; bonusDiscount: number };
 
 /**
  * Recalculates promo code and bonuses of an order after its items changed. Orders not
  * registered in MAXMA (no promo code, no spent / expected bonuses): returns null, touches nothing.
  *
- * MAXMA (v2/calculate-purchase) gets the current lines built like at order creation
+ * MAXMA (v2/calculate-purchase, including the existing reservation) gets the current lines built like at order creation
  * (sku = product guid or id, title = line name, unit price, qty), the promo code and the
  * originally spent bonuses as the requested amount (MAXMA caps it by its new maxToApply).
  * Then in one transaction OrderItem.discount / bonusDiscount, Order.discount, bonusesApplied,
@@ -182,6 +189,7 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
       select: {
         id: true,
         promoCode: true,
+        bonusSpendLimit: true,
         bonusesApplied: true,
         bonusesCollected: true,
         priceType: true,
@@ -196,11 +204,19 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
     loaded = true;
     code = order.promoCode ?? "";
     previous = order.bonusesApplied ?? 0;
+    // Older orders adopt their existing authorized spend on the first edit.
+    const limit = order.bonusSpendLimit ?? previous;
     const prevCollected = order.bonusesCollected ?? 0;
-    if (!code && previous <= 0 && prevCollected <= 0) return null;
+    if (!code && limit <= 0 && prevCollected <= 0) return null;
     const items = order.items;
     // the price type the order was placed with — the customer may have switched it since
     const customer = { ...(order.customer ?? {}), priceType: order.priceType ?? order.customer?.priceType };
+
+    // Never transfer the customer's authorization to a later replacement card.
+    // Old orders without a snapshot keep their existing spend as the ceiling.
+    const original = limit > 0 ? await originalBonusCard(orderId) : null;
+    const sameCard = !original || original === customer.loyaltyCard?.trim();
+    if (original) customer.loyaltyCard = original;
 
     const products = await prisma.product.findMany({
       where: { id: { in: items.map((i) => i.productId) } },
@@ -218,18 +234,19 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
 
     let calc: LoyaltyResult | null = null;
     if (lines.length > 0) {
-      if (!maxmaConfigured()) return await keepCapped(orderId, code, items, prevCollected, previous, "not_configured");
+      if (!maxmaConfigured()) return await keepCapped(orderId, code, items, prevCollected, previous, limit, "not_configured");
       try {
         calc = await calcLoyalty({
           customer,
           lines,
           promocode: code || null,
-          applyBonuses: previous,
+          ...(limit > 0 ? { reservationOrderId: orderId } : {}),
+          applyBonuses: sameCard ? limit : 0,
           // spending was allowed when the order was placed: keep the requested amount
-          spendAllowed: previous > 0 && Boolean(customer.loyaltyCard?.trim()),
+          spendAllowed: sameCard && limit > 0 && Boolean(customer.loyaltyCard?.trim()),
         });
       } catch (e) {
-        return await keepCapped(orderId, code, items, prevCollected, previous, e instanceof Error ? e.message : String(e), { lines, customer });
+        return await keepCapped(orderId, code, items, prevCollected, previous, limit, e instanceof Error ? e.message : String(e), { lines, customer });
       }
     }
 
@@ -258,6 +275,7 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
         where: { id: orderId },
         data: {
           discount,
+          ...(limit > 0 ? { bonusSpendLimit: limit } : {}),
           bonusesApplied: applied,
           bonusesCollected: collected,
           total,
@@ -272,14 +290,16 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
         ? { status: "applied", code, discount }
         : { status: "removed", code, discount: 0, reason };
     const bonuses: BonusRecalcResult | null =
-      previous > 0 || prevCollected > 0 || applied > 0 || collected > 0
+      limit > 0 || prevCollected > 0 || applied > 0 || collected > 0
         ? { status: "applied", applied, previous, collected }
         : null;
     if (code && !promoApplied) console.log(`[maxma] order site-${orderId}: promo ${code} removed (${reason})`);
     if (applied < previous) console.warn(`[maxma] order site-${orderId}: bonuses reduced ${previous} → ${applied}`);
 
     // MAXMA order follows the new state through the queue (retried until it succeeds)
-    if (promoApplied || applied > 0 || collected > 0) {
+    // Keep a zero reservation open when only excluded items remain. A cancelled
+    // MAXMA order cannot be edited again when an eligible item is added.
+    if (promoApplied || (limit > 0 && lines.length > 0) || applied > 0 || collected > 0) {
       await queueSetOrder(orderId, lines, { customer, promocode: promoApplied ? code : null, applyBonuses: applied });
       console.log(`[maxma] order site-${orderId}: recalculated, promo ${promoApplied ? discount : 0}, bonuses −${applied} +${collected}`);
     } else {
@@ -305,13 +325,14 @@ async function keepCapped(
   items: RecalcItem[],
   collected: number,
   previous: number,
+  limit: number,
   why: string,
   /** MAXMA configured but unavailable: queue set-order with the kept values, so its reservation follows when it is back */
   sync?: { lines: PromoLine[]; customer: LoyaltyCustomer }
 ): Promise<LoyaltyRecalcResult> {
   console.warn(`[maxma] order site-${orderId}: loyalty not recalculated (${why}), keeping capped discounts`);
   const promoLines = items.map((i) => Math.min(Math.max(0, i.discount), Math.max(0, i.total)));
-  const bonusLines = items.map((i, idx) => Math.min(Math.max(0, i.bonusDiscount ?? 0), Math.max(0, i.total - promoLines[idx])));
+  const bonusLines = items.map((i, idx) => i.noApplyBonuses ? 0 : Math.min(Math.max(0, i.bonusDiscount ?? 0), Math.max(0, i.total - promoLines[idx])));
   const discount = sum(promoLines);
   const applied = sum(bonusLines);
   const total = sum(items.map((i) => i.total)) - discount - applied;
@@ -323,9 +344,9 @@ async function keepCapped(
       .map((i, idx) => ({ i, d: promoLines[idx], b: bonusLines[idx] }))
       .filter(({ i, d, b }) => i.discount !== d || (i.bonusDiscount ?? 0) !== b)
       .map(({ i, d, b }) => prisma.orderItem.update({ where: { id: i.id }, data: { discount: d, bonusDiscount: b } })),
-    prisma.order.update({ where: { id: orderId }, data: { discount, bonusesApplied: applied, total } }),
+    prisma.order.update({ where: { id: orderId }, data: { discount, ...(limit > 0 ? { bonusSpendLimit: limit } : {}), bonusesApplied: applied, total } }),
   ]);
-  if (sync && sync.lines.length > 0 && (code || applied > 0 || collected > 0)) {
+  if (sync && sync.lines.length > 0 && (code || limit > 0 || collected > 0)) {
     await queueSetOrder(orderId, sync.lines, { customer: sync.customer, promocode: code || null, applyBonuses: applied }, { run: false });
   }
   return {

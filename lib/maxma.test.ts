@@ -84,6 +84,20 @@ describe("calcLoyalty (MAXMA mocked)", () => {
 
   const retail = { phone: "89001234567", loyaltyCard: "2000123", priceType: "retail" };
 
+  it("includes the same hold on both quotes after an edit, without using it for a fresh cart", async () => {
+    const quote = (applied: number) => reply({ calculationResult: {
+      bonuses: { applied, maxToApply: 60 }, rows: [{ id: "0", discounts: { bonuses: applied } }],
+    } });
+    fetchMock.mockImplementationOnce(() => quote(0)).mockImplementationOnce(() => quote(60)).mockImplementationOnce(() => quote(0));
+    const r = await calcLoyalty({ customer: retail, lines, applyBonuses: 100, reservationOrderId: 42 });
+    expect(r.bonusLines).toEqual([60, 0]);
+    expect(sent(0)).toMatchObject({ orderId: "site-42", calculationQuery: { applyBonuses: 100 } });
+    expect(sent(1)).toMatchObject({ orderId: "site-42", calculationQuery: { applyBonuses: 60 } });
+    await calcLoyalty({ customer: retail, lines, applyBonuses: 0 });
+    expect(sent(2)).not.toHaveProperty("orderId");
+    for (const [url] of fetchMock.mock.calls) expect(url).toMatch(/v2\/calculate-purchase$/);
+  });
+
   it("shock only: no spending, accrual and promo eligibility remain", async () => {
     const cart = lines.map(l => ({ ...l, noApplyBonuses: true }));
     fetchMock.mockImplementationOnce(() => reply({ calculationResult: {

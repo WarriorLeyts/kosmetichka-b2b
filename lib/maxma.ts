@@ -380,6 +380,8 @@ export type LoyaltyResult = {
 };
 
 export type LoyaltyOptions = {
+  /** Internal ID for an existing order only. MAXMA includes its reserved balance in the quote. */
+  reservationOrderId?: number;
   customer: LoyaltyCustomer;
   lines: PromoLine[];
   promocode?: string | null;
@@ -488,6 +490,7 @@ export async function calcLoyalty(o: LoyaltyOptions): Promise<LoyaltyResult> {
   const run = (apply: number) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     call<any>("v2/calculate-purchase", {
+      ...(o.reservationOrderId != null ? { orderId: `site-${o.reservationOrderId}` } : {}),
       calculationQuery: loyaltyCalculationQuery(lines, { client, promocode, applyBonuses: apply, collect: true }),
     });
 
@@ -497,7 +500,7 @@ export async function calcLoyalty(o: LoyaltyOptions): Promise<LoyaltyResult> {
     data = await run(requested);
   } catch (e) {
     // A card / phone MAXMA doesn't know must not block the purchase: calculate anonymously
-    if (e instanceof MaxmaError && e.notFound && client) {
+    if (o.reservationOrderId == null && e instanceof MaxmaError && e.notFound && client) {
       client = null;
       requested = 0;
       data = await run(0);

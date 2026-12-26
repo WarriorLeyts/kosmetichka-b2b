@@ -374,6 +374,8 @@ model Order {
   discount  Int     @default(0)
   // MAXMA bonuses: ₽ discount from spent bonuses (1 bonus = 1 ₽, total already reduced by it)
   // and the accrual expected on confirm-order (shown to the customer)
+  /// Maximum authorized at checkout, retained when an edit reduces the current reservation.
+  bonusSpendLimit Int?
   bonusesApplied   Int @default(0)
   bonusesCollected Int @default(0)
 

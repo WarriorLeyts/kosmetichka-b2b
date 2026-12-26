@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 const policy = vi.hoisted(() => ({ value: null as import("./campaign").Campaign | null }));
 import {LEGACY_CAMPAIGN} from "./campaign";
-const db=vi.hoisted(()=>({order:{findFirst:vi.fn(),findUnique:vi.fn(),updateMany:vi.fn()},customer:{findUnique:vi.fn(),update:vi.fn()},product:{findMany:vi.fn()},orderItem:{findMany:vi.fn(),update:vi.fn(),create:vi.fn()},maxmaTask:{create:vi.fn()},adminAuditLog:{create:vi.fn()},orderMessage:{create:vi.fn()},$queryRaw:vi.fn(),$transaction:vi.fn()}));
+const db=vi.hoisted(()=>({order:{findFirst:vi.fn(),findUnique:vi.fn(),updateMany:vi.fn()},customer:{findUnique:vi.fn(),update:vi.fn()},product:{findMany:vi.fn()},orderItem:{findMany:vi.fn(),update:vi.fn(),create:vi.fn()},maxmaTask:{create:vi.fn(),findFirst:vi.fn()},adminAuditLog:{create:vi.fn()},orderMessage:{create:vi.fn()},$queryRaw:vi.fn(),$transaction:vi.fn()}));
 const io=vi.hoisted(()=>({catalog:vi.fn(),calc:vi.fn(),run:vi.fn(),log:vi.fn()}));
 vi.mock("./prisma",()=>({prisma:db}));vi.mock("./cardCatalog",()=>({findCardCatalogProduct:io.catalog}));vi.mock("./campaignSettings",()=>({getCampaign:async()=>policy.value ?? LEGACY_CAMPAIGN}));vi.mock("./maxma",async orig=>({...await orig<typeof import("./maxma")>(),maxmaConfigured:()=>true,calcLoyalty:io.calc}));vi.mock("./maxmaQueue",()=>({runOrderMaxmaTasks:io.run}));vi.mock("./orderChanges",()=>({logOrderChanges:io.log}));
 import {purchaseAssemblyCard} from "./assemblyCardPurchase";
@@ -17,6 +17,14 @@ describe("paid card added during assembly",()=>{
  it.each([{fullName:'Я',birthDate:'03.02.1995'},{fullName:'Тест Тестов',birthDate:'31.02.1995'}])('rejects invalid owner details %j',async reg=>{await expect(purchaseAssemblyCard(7,reg,staff)).rejects.toThrow();expect(db.$transaction).not.toHaveBeenCalled()});
  it("does not sell a second discount card to an existing discount owner",async()=>{db.order.findUnique.mockResolvedValue({...order,customer:{...customer,loyaltyCard:'123',maxmaDiscount:true}});await expect(purchaseAssemblyCard(7,registration,staff)).rejects.toMatchObject({status:409});expect(db.$transaction).not.toHaveBeenCalled()});
  it("keeps the entire order unchanged when promo recalculation fails",async()=>{db.order.findUnique.mockResolvedValue({...order,promoCode:'SALE'});io.calc.mockRejectedValue(new Error('MAXMA offline'));await expect(purchaseAssemblyCard(7,registration,staff)).rejects.toMatchObject({status:502});expect(db.$transaction).not.toHaveBeenCalled();expect(db.orderItem.create).not.toHaveBeenCalled()});
+ it("preserves the original bonus hold while adding the paid card", async () => {
+   const linked = { ...customer, loyaltyCard: "123" };
+   db.order.findUnique.mockResolvedValue({ ...order, customer: linked, bonusesApplied: 20, bonusSpendLimit: 80 });
+   db.customer.findUnique.mockResolvedValue(linked);
+   io.calc.mockResolvedValue({ promo: null, bonuses: { applied: 80, collected: 0 }, bonusLines: [80] });
+   expect(await purchaseAssemblyCard(7, registration, staff)).toMatchObject({ total: 8910 });
+   expect(io.calc).toHaveBeenCalledWith(expect.objectContaining({ reservationOrderId: 7, applyBonuses: 80 }));
+ });
  it("excludes the paid card from MAXMA discounts and persists the sync task with the new total",async()=>{db.order.findUnique.mockResolvedValue({...order,promoCode:'SALE'});io.calc.mockResolvedValue({promo:{applied:true,discount:100,lines:[100]},bonuses:null,bonusLines:[0]});expect(await purchaseAssemblyCard(7,registration,staff)).toMatchObject({total:8890});expect(io.calc.mock.calls[0][0].lines).toHaveLength(1);expect(io.calc.mock.calls[0][0].lines[0].sku).toBe('real-product');expect(db.maxmaTask.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({orderId:7,action:'set'})}));});
  it("aborts if the order changed during calculation",async()=>{db.order.updateMany.mockResolvedValue({count:0});await expect(purchaseAssemblyCard(7,registration,staff)).rejects.toMatchObject({status:409});expect(db.orderItem.create).not.toHaveBeenCalled()});
  it("aborts if the customer's card changed during calculation",async()=>{db.customer.findUnique.mockResolvedValue({...customer,loyaltyCard:'changed'});await expect(purchaseAssemblyCard(7,registration,staff)).rejects.toMatchObject({status:409});expect(db.order.updateMany).not.toHaveBeenCalled()});

@@ -222,7 +222,7 @@ async function createOrder(request: Request) {
     comment: orderComment || null,
     ...(promo ? { promoCode } : {}),
     ...(promoDiscount > 0 ? { discount: promoDiscount } : {}),
-    ...(bonusesApplied > 0 ? { bonusesApplied } : {}),
+    ...(bonusesApplied > 0 ? { bonusesApplied, bonusSpendLimit: bonusesApplied } : {}),
     ...(bonusesCollected > 0 ? { bonusesCollected } : {}),
     items: { create: orderItems },
   };
@@ -255,6 +255,12 @@ async function createOrder(request: Request) {
             reservation.failed = true;
             throw e;
           }
+          // Record the original card in the same private ledger used for retries and refunds.
+          // set-order already succeeded, so this must never schedule a second reservation.
+          await tx.maxmaTask.create({ data: {
+            orderId: created.id, action: "set", status: "done", attempts: 1,
+            payload: { ...maxmaQuery, applyBonuses: r.applied },
+          } });
           if (r.applied === bonusesApplied) return created;
 
           // MAXMA reserved another amount: the order takes MAXMA's amount (never more than asked)
@@ -279,6 +285,7 @@ async function createOrder(request: Request) {
             where: { id: created.id },
             data: {
               bonusesApplied: adopted.applied,
+              bonusSpendLimit: adopted.applied,
               bonusesCollected: r.collected,
               total: linesTotal - promoDiscount - adopted.applied,
             },

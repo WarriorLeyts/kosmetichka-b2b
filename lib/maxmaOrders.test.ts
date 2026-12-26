@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   order: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn((a: unknown) => ({ op: "order.update", a })) },
+  maxmaTask: { findFirst: vi.fn() },
   orderItem: { update: vi.fn((a: unknown) => ({ op: "orderItem.update", a })) },
   product: { findMany: vi.fn() },
   $transaction: vi.fn(async (ops: unknown[]) => ops),
@@ -156,17 +157,45 @@ describe("recalcOrderLoyalty — bonuses", () => {
       customer: cardCustomer,
       lines,
       promocode: null,
+      reservationOrderId: 8,
       applyBonuses: 100,
       spendAllowed: true,
     });
     expect(r).toEqual({ promo: null, bonuses: { status: "applied", applied: 60, previous: 100, collected: 4 } });
     expect(db.order.update).toHaveBeenCalledWith({
       where: { id: 8 },
-      data: { discount: 0, bonusesApplied: 60, bonusesCollected: 4, total: 170 },
+      data: { discount: 0, bonusSpendLimit: 100, bonusesApplied: 60, bonusesCollected: 4, total: 170 },
     });
     expect(queue.enqueueMaxmaTask).toHaveBeenCalledWith(8, "set", { lines, customer: cardCustomer, promocode: null, applyBonuses: 60 }, {});
     expect(loyaltyWarning(r)).toBe("Списание бонусов уменьшено до 60, потому что изменился состав заказа.");
     expect(loyaltyResponse(r)).toMatchObject({ promo: null, loyalty: r!.bonuses, loyaltyWarning: loyaltyWarning(r) });
+  });
+
+  it("keeps a zero reservation editable, then restores no more than the authorized amount", async () => {
+    const shock = { ...bonusOrder.items[1], noApplyBonuses: true, bonusDiscount: 0 };
+    db.order.findUnique.mockResolvedValueOnce({ ...bonusOrder, items: [shock] });
+    maxma.calcLoyalty.mockResolvedValueOnce({ promo: null, bonuses: { applied: 0, collected: 0 }, bonusLines: [0] });
+    await recalcOrderLoyalty(8);
+    const reduced = { bonusSpendLimit: 100, bonusesApplied: 0, bonusesCollected: 0, total: 30, discount: 0 };
+    expect(db.order.update).toHaveBeenCalledWith({ where: { id: 8 }, data: reduced });
+    expect(queue.enqueueMaxmaTask).toHaveBeenCalledWith(8, "set", expect.objectContaining({ applyBonuses: 0 }), {});
+    expect(isMaxmaOrder(reduced)).toBe(true);
+    db.order.findUnique.mockResolvedValueOnce({ ...bonusOrder, ...reduced, items: [shock, bonusOrder.items[0]] });
+    maxma.calcLoyalty.mockResolvedValueOnce({ promo: null, bonuses: { applied: 100, collected: 2 }, bonusLines: [0, 100] });
+    await recalcOrderLoyalty(8);
+    expect(maxma.calcLoyalty).toHaveBeenLastCalledWith(expect.objectContaining({ reservationOrderId: 8, applyBonuses: 100 }));
+    expect(db.order.update).toHaveBeenLastCalledWith({ where: { id: 8 }, data: { ...reduced, bonusesApplied: 100, bonusesCollected: 2, total: 130 } });
+    expect(queue.enqueueMaxmaTask).toHaveBeenLastCalledWith(8, "set", expect.objectContaining({ applyBonuses: 100 }), {});
+  });
+
+  it("does not spend on a replacement card", async () => {
+    db.order.findUnique.mockResolvedValueOnce(bonusOrder);
+    db.maxmaTask.findFirst.mockResolvedValueOnce({ payload: { client: { card: "original" } } });
+    maxma.calcLoyalty.mockResolvedValueOnce({ promo: null, bonuses: { applied: 0, collected: 0 }, bonusLines: [0, 0] });
+    await recalcOrderLoyalty(8);
+    expect(maxma.calcLoyalty).toHaveBeenCalledWith(expect.objectContaining({
+      customer: { ...cardCustomer, loyaltyCard: "original" }, applyBonuses: 0, spendAllowed: false,
+    }));
   });
 
   it("keeps previous bonus discounts (capped) when MAXMA is unavailable", async () => {
@@ -177,7 +206,7 @@ describe("recalcOrderLoyalty — bonuses", () => {
     maxma.calcLoyalty.mockRejectedValue(new Error("unavailable"));
     const r = await recalcOrderLoyalty(8);
     expect(r?.bonuses).toEqual({ status: "unchanged-error", applied: 63, previous: 100, collected: 5 });
-    expect(db.order.update).toHaveBeenCalledWith({ where: { id: 8 }, data: { discount: 0, bonusesApplied: 63, total: 17 } });
+    expect(db.order.update).toHaveBeenCalledWith({ where: { id: 8 }, data: { discount: 0, bonusSpendLimit: 100, bonusesApplied: 63, total: 17 } });
     // MAXMA still reserves 100: queued set-order with the kept 63 fixes it when MAXMA is back
     expect(queue.enqueueMaxmaTask).toHaveBeenCalledWith(8, "set", expect.objectContaining({ applyBonuses: 63 }), { run: false });
   });
