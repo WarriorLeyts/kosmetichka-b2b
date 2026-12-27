@@ -54,7 +54,7 @@ export async function GET(request: Request) {
     if (dateTo) where.createdAt.lte = dateTo;
   }
 
-  const [totalCount, orders, sumResult, topItems, historyCount] = await Promise.all([
+  const [totalCount, orders, sumResult, topItems] = await Promise.all([
     prisma.order.count({ where }),
     prisma.order.findMany({
       where,
@@ -98,8 +98,8 @@ export async function GET(request: Request) {
         },
       },
     }),
-    // History includes every status. Spending only includes completed 1C exports.
-    prisma.order.aggregate({ where: { customerId, status: "exported" }, _sum: { total: true } }),
+    // Keep history pagination independent of the all-time completed purchases summary.
+    prisma.order.aggregate({ where: { customerId, status: "exported" }, _sum: { total: true }, _count: { id: true } }),
     prisma.orderItem.groupBy({
       by: ["productName"],
       where: { order: { customerId } },
@@ -107,7 +107,6 @@ export async function GET(request: Request) {
       orderBy: { _sum: { quantity: "desc" } },
       take: 1,
     }),
-    statusFilter || dateFrom || dateTo ? prisma.order.count({ where: { customerId } }) : null,
   ]);
 
   const needImage = [
@@ -129,7 +128,7 @@ export async function GET(request: Request) {
     totalCount,
     totalPages: Math.ceil(totalCount / PAGE_SIZE),
     stats: {
-      totalOrders: historyCount ?? totalCount,
+      totalOrders: sumResult._count.id,
       totalSum: sumResult._sum.total ?? 0,
       topProduct: topItems[0]?.productName ?? null,
       topProductQty: topItems[0]?._sum.quantity ?? 0,

@@ -12,19 +12,19 @@ import { GET } from "./route";
 describe("purchase history summary", () => {
   it("shows zero spending when no orders have reached 1C", async () => {
     db.order.count.mockResolvedValue(17);
-    db.order.aggregate.mockResolvedValue({ _sum: { total: null } });
+    db.order.aggregate.mockResolvedValue({ _sum: { total: null }, _count: { id: 0 } });
     const data = await (await GET(new Request("https://site/api/mobile/orders"))).json();
-    expect(db.order.aggregate).toHaveBeenCalledWith({ where: { customerId: 17, status: "exported" }, _sum: { total: true } });
-    expect(data.stats).toMatchObject({ totalOrders: 17, totalSum: 0 });
+    expect(db.order.aggregate).toHaveBeenCalledWith({ where: { customerId: 17, status: "exported" }, _sum: { total: true }, _count: { id: true } });
+    expect(data.stats).toMatchObject({ totalOrders: 0, totalSum: 0 });
     expect(data.totalCount).toBe(17);
   });
-  it("keeps all-time completed spend and full history count when showing cancelled orders", async () => {
-    db.order.count.mockResolvedValueOnce(4).mockResolvedValueOnce(17);
-    db.order.aggregate.mockResolvedValue({ _sum: { total: 2500 } });
+  it("keeps all-time completed spend and completed count when showing cancelled orders", async () => {
+    db.order.count.mockResolvedValueOnce(4);
+    db.order.aggregate.mockResolvedValue({ _sum: { total: 2500 }, _count: { id: 2 } });
     const data = await (await GET(new Request("https://site/api/mobile/orders?status=cancelled"))).json();
     expect(db.order.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { customerId: 17, status: "cancelled" } }));
-    expect(db.order.aggregate).toHaveBeenLastCalledWith({ where: { customerId: 17, status: "exported" }, _sum: { total: true } });
-    expect(data.stats).toMatchObject({ totalOrders: 17, totalSum: 2500 });
+    expect(db.order.aggregate).toHaveBeenLastCalledWith({ where: { customerId: 17, status: "exported" }, _sum: { total: true }, _count: { id: true } });
+    expect(data.stats).toMatchObject({ totalOrders: 2, totalSum: 2500 });
     expect(data.totalCount).toBe(4);
   });
 });
