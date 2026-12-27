@@ -12,10 +12,10 @@ import { notifyManagerMessage } from "./notify";
 
 export class TransferConflict extends Error {}
 
-const openOrders = (customerId: number) => ({
+export const openOrders = (customerId: number, types = ["wholesale", "big_wholesale"]) => ({
   customerId, status: { in: ["pending", "assembly", "consultation", "no_contact", "approved", "payment"] },
   oneCExportedAt: null, oneCRef: null, oneCStockRef: null,
-  OR: [{ priceType: { in: ["wholesale", "big_wholesale"] } }, { priceType: null }],
+  OR: [{ priceType: { in: types } }, { priceType: null }],
 });
 
 const rub = (n: number) => n.toLocaleString("ru-RU") + " ₽";

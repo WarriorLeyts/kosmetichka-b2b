@@ -20,7 +20,16 @@ export async function POST(request: Request, { params }: Props) {
     return NextResponse.json({ error: "Неизвестное действие" }, { status: 400 });
   }
 
-  if (!(await decideRoleRequest(customerId, action))) {
+  let decided;
+  try {
+    decided = await decideRoleRequest(customerId, action);
+  } catch (e) {
+    const { TransferConflict } = await import("@/lib/retailTransfer");
+    if (e instanceof TransferConflict) return NextResponse.json({ error: e.message }, { status: 409 });
+    console.error("[role-request]", customerId, e instanceof Error ? e.name : "unknown");
+    return NextResponse.json({error:"Не удалось обработать заявку. Обновите данные и повторите."}, {status:503});
+  }
+  if (!decided) {
     return NextResponse.json({ error: "Заявки нет" }, { status: 409 });
   }
   return NextResponse.json({ success: true });

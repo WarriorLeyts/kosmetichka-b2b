@@ -12,22 +12,19 @@ import { SMS_TEXT, smsCustomer } from "@/lib/sms";
 export async function decideRoleRequest(customerId: number, action: "approve" | "reject"): Promise<boolean> {
   const c = await prisma.customer.findUnique({
     where: { id: customerId },
-    select: { roleRequest: true, roleRequestStatus: true, wholesaleAccess: true, priceType: true },
   });
   if (!c || c.roleRequestStatus !== "pending" || !isWholesaleRole(c.roleRequest)) return false;
-  await prisma.customer.update({
-    where: { id: customerId },
-    data:
-      action === "approve"
-        ? {
-            priceType: c.roleRequest,
-            wholesaleAccess: maxAccess(maxAccess(c.wholesaleAccess, c.priceType), c.roleRequest),
-            roleRequest: null,
-            roleRequestStatus: null,
-            roleRequestedAt: null,
-          }
-        : { roleRequestStatus: "rejected" },
-  });
+  const data = action === "approve" ? {
+    priceType: c.roleRequest,
+    wholesaleAccess: maxAccess(maxAccess(c.wholesaleAccess, c.priceType), c.roleRequest),
+    roleRequest: null, roleRequestStatus: null, roleRequestedAt: null,
+  } : { roleRequestStatus: "rejected" };
+  if (action === "approve" && ["retail", "discount"].includes(c.priceType)) {
+    const { transferToWholesale } = await import("./wholesaleTransfer");
+    await transferToWholesale(c, data, c.roleRequest);
+  } else {
+    await prisma.customer.update({ where: { id: customerId }, data });
+  }
   console.log(`[role] customer ${customerId}: request ${c.roleRequest} ${action}d`);
   const label = c.roleRequest === "big_wholesale" ? "Крупный опт" : "Опт";
   void notify(customerId, action === "approve"

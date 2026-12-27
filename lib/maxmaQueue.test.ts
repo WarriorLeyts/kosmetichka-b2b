@@ -245,3 +245,10 @@ describe("cancelling a confirmed loyalty purchase", () => {
     expect(store.rows[0].status).toBe("done");
   });
 });
+
+it("retries zero-spend transfers when MAXMA still has a reservation", async () => {
+  maxma.setLoyaltyOrderQuery.mockResolvedValueOnce({ applied: 30, collected: 0, anonymous: false, bonusRows: [30] });
+  await enqueueMaxmaTask(77, "set", query(0) as never);
+  expect(store.rows[0].status).toBe("pending");
+  expect(store.rows[0].lastError).toMatch(/30 бонусов вместо 0/);
+});

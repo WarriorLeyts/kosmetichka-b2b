@@ -115,7 +115,17 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   }
 
   try {
-    if (needsLink && group) await prisma.$transaction(tx => saveCustomerManager(tx, id, data, group, priceType));
+    if (["retail", "discount"].includes(current.priceType) && isWholesaleRole(priceType)) {
+      const { transferToWholesale } = await import("@/lib/wholesaleTransfer");
+      const { TransferConflict } = await import("@/lib/retailTransfer");
+      try {
+        await transferToWholesale(current, data, priceType);
+      } catch (e) {
+        if (e instanceof TransferConflict) return NextResponse.json({ error: e.message }, { status: 409 });
+        console.error("[wholesale-transfer]", id, e instanceof Error ? e.name : "unknown");
+        return NextResponse.json({error:"Не удалось пересчитать заказы. Перевод не выполнен. Обновите данные и повторите."}, {status:503});
+      }
+    } else if (needsLink && group) await prisma.$transaction(tx => saveCustomerManager(tx, id, data, group, priceType));
     else await prisma.customer.update({ where: { id }, data: { ...data, ...(data.manager ? { managerAcquisitionEligible: false } : {}) } });
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {

@@ -111,7 +111,7 @@ async function execute(task: { orderId: number; action: string; payload: Prisma.
     if (!query || !Array.isArray(query.rows)) throw new Error("set: нет calculationQuery в задаче");
     const r = await setLoyaltyOrderQuery(id, query);
     const want = Math.max(0, Math.floor(Number(query.applyBonuses) || 0));
-    if (want > 0 && r.applied !== want) {
+    if (r.applied !== want) {
       // The order spends `want`, MAXMA reserved another amount: staff must look at it
       throw new Error(`MAXMA зарезервировала ${r.applied} бонусов вместо ${want}`);
     }

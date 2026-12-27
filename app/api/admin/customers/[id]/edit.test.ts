@@ -68,3 +68,15 @@ it.each(["wholesale","big_wholesale"])("staff switching %s to retail uses a sing
     expect(transferToRetail).toHaveBeenCalledTimes(1);
   } finally { vi.doUnmock("@/lib/retailTransfer"); }
 });
+
+it.each(["retail","discount"])("staff switching %s to wholesale reprices once with the assigned manager", async priceType => {
+  db.customer.findUnique.mockResolvedValue({ id:5, phone:"89991234567", priceType, manager:null, oneCId:null });
+  const transferToWholesale = vi.fn();
+  vi.doMock("@/lib/wholesaleTransfer", () => ({ transferToWholesale }));
+  try {
+    expect((await call({ priceType:"wholesale", manager:"Бимарзаева Раяна" })).status).toBe(200);
+    expect(transferToWholesale).toHaveBeenCalledWith(expect.objectContaining({id:5}),expect.objectContaining({ manager:"Бимарзаева Раяна", oneCId:"11111111-1111-1111-1111-111111111111" }),"wholesale");
+    expect(db.customer.update).not.toHaveBeenCalled();
+    expect(io.kickOrderTo1C).toHaveBeenCalledWith(7);
+  } finally { vi.doUnmock("@/lib/wholesaleTransfer"); }
+});
