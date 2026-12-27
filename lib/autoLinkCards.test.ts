@@ -5,7 +5,7 @@ const group = vi.hoisted(() => ({ refreshMaxmaDiscount: vi.fn(), cardInDiscountG
 vi.mock("./prisma", () => ({ prisma: db }));
 vi.mock("./maxma", async (original) => ({ ...await original<typeof import("./maxma")>(), ...maxma }));
 vi.mock("./discountCard", () => group);
-import { syncCustomerCard, syncPhoneCards } from "./autoLinkCards";
+import { cardForRetailTransfer, syncCustomerCard, syncPhoneCards } from "./autoLinkCards";
 
 const customer = (extra = {}) => ({ id: 1, phone: "89991234567", loyaltyCard: null, maxmaDiscount: false, priceType: "retail", isActive: true, isApproved: true, ...extra });
 beforeEach(() => {
@@ -127,5 +127,21 @@ describe("MAXMA changes the card number on conversion to discount", () => {
     maxma.findCard.mockRejectedValue(new Error("offline"));
     await syncPhoneCards();
     expect(db.customer.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("card lookup before a staff retail transfer", () => {
+  it("uses a newly found phone card only after checking its 1C group", async () => {
+    group.cardInDiscountGroup.mockResolvedValue(true);
+    expect(await cardForRetailTransfer(customer())).toEqual({loyaltyCard:"990123",maxmaDiscount:true});
+    expect(db.customer.updateMany).not.toHaveBeenCalled();
+  });
+  it("does not mistake a 1C outage for a retail price without a card", async () => {
+    group.cardInDiscountGroup.mockResolvedValue(null);
+    await expect(cardForRetailTransfer(customer())).rejects.toThrow();
+  });
+  it("respects explicit unlinking", async () => {
+    expect(await cardForRetailTransfer(customer({loyaltyAutoLinkDisabled:true}))).toEqual({loyaltyCard:null,maxmaDiscount:false});
+    expect(maxma.findCard).not.toHaveBeenCalled();
   });
 });

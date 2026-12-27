@@ -16,20 +16,15 @@ type CustomerCard = {
 const select = { id: true, phone: true, phoneUnverified: true, loyaltyCard: true, loyaltyAutoLinkDisabled: true, maxmaDiscount: true, priceType: true, isActive: true, isApproved: true } as const;
 const eligible = (c: CustomerCard) => !c.loyaltyAutoLinkDisabled && !c.phoneUnverified && c.isActive && c.isApproved && ["retail", "discount"].includes(c.priceType);
 
-async function syncCustomer(c: CustomerCard, accounts: CustomerCard[]) {
+async function discoverCard(c: CustomerCard, accounts: CustomerCard[]) {
   if (!eligible(c)) return;
-  const refreshExisting = async () => {
-    if (c.loyaltyCard) await refreshMaxmaDiscount(c.id);
-  };
   const phone = maxmaPhone(c.phone ?? "");
   if (!maxmaConfigured() || !phone || accounts.filter((a) => maxmaPhone(a.phone ?? "") === phone).length !== 1) {
-    await refreshExisting();
     return;
   }
   const card = await findCard({ phoneNumber: phone });
   // MAXMA owns the current card number; exact phone matching is required for automatic linking.
   if (!card || maxmaPhone(card.phone ?? "") !== phone || c.loyaltyCard === card.number) {
-    await refreshExisting();
     return;
   }
   let discount = false;
@@ -40,13 +35,33 @@ async function syncCustomer(c: CustomerCard, accounts: CustomerCard[]) {
     // The cashier changes the card number on conversion to discount. Wait for 1C confirmation;
     // a bonus card or an unavailable 1C must not replace an existing card (discount has priority).
     if (await cardInDiscountGroup(card.number) !== true) {
-      await refreshExisting();
       return;
     }
     discount = true;
   }
   const other = await prisma.customer.findFirst({ where: { loyaltyCard: card.number, NOT: { id: c.id } }, select: { id: true } });
   if (other) return;
+  return { number: card.number, discount };
+}
+
+// Resolve the future retail account before changing the profile or pricing any orders.
+export async function cardForRetailTransfer(c: CustomerCard) {
+  const accounts = eligible(c) && c.phone ? await prisma.customer.findMany({ where: { phone: { not: null } }, select }) : [];
+  const found = await discoverCard(c, accounts);
+  const loyaltyCard = found?.number ?? c.loyaltyCard;
+  const discount = found?.discount || (loyaltyCard ? await cardInDiscountGroup(loyaltyCard.replace(/\s/g, "")) : false);
+  if (discount === null) throw new Error("Cannot verify discount group");
+  return { loyaltyCard, maxmaDiscount: discount };
+}
+
+async function syncCustomer(c: CustomerCard, accounts: CustomerCard[]) {
+  if (!eligible(c)) return;
+  const card = await discoverCard(c, accounts);
+  if (!card) {
+    if (c.loyaltyCard) await refreshMaxmaDiscount(c.id);
+    return;
+  }
+  const discount = card.discount;
   try {
     const result = await prisma.customer.updateMany({
       where: { id: c.id, phone: c.phone, phoneUnverified: false, loyaltyAutoLinkDisabled: false, loyaltyCard: c.loyaltyCard, maxmaDiscount: c.maxmaDiscount, priceType: c.priceType, isActive: true, isApproved: true },

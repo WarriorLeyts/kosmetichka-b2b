@@ -54,3 +54,17 @@ it("ignores a forged acquisition timestamp supplied with an ordinary profile edi
  expect((await call({address:'New',managerAcquiredAt:'2000-01-01'})).status).toBe(200);
  expect(db.customer.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.not.objectContaining({managerAcquiredAt:expect.anything()})}));
 });
+
+it.each(["wholesale","big_wholesale"])("staff switching %s to retail uses a single transfer", async priceType => {
+  db.customer.findUnique.mockResolvedValue({id:5,priceType});
+  const transferToRetail = vi.fn();
+  vi.doMock("@/lib/retailTransfer", () => ({transferToRetail, TransferConflict: class extends Error {}}));
+  try {
+    expect((await call({priceType:"retail"})).status).toBe(200);
+    expect(transferToRetail).toHaveBeenCalledTimes(1);
+    expect(db.customer.update).not.toHaveBeenCalled();
+    db.customer.findUnique.mockResolvedValue({id:5,priceType:"retail"});
+    expect((await call({priceType:"retail"})).status).toBe(200);
+    expect(transferToRetail).toHaveBeenCalledTimes(1);
+  } finally { vi.doUnmock("@/lib/retailTransfer"); }
+});

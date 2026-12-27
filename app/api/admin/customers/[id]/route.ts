@@ -102,6 +102,18 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     }
   }
 
+  if (isWholesaleRole(current.priceType) && ["retail", "discount"].includes(priceType)) {
+    const { transferToRetail, TransferConflict } = await import("@/lib/retailTransfer");
+    try {
+      await transferToRetail(current, data, priceType);
+      return NextResponse.json({ success: true });
+    } catch (e) {
+      if (e instanceof TransferConflict) return NextResponse.json({ error: e.message }, { status: 409 });
+      console.error("[retail-transfer]", id, e instanceof Error ? e.name : "unknown");
+      return NextResponse.json({ error: "Не удалось проверить карту или пересчитать заказы. Перевод не выполнен. Обновите данные и повторите." }, { status: 503 });
+    }
+  }
+
   try {
     if (needsLink && group) await prisma.$transaction(tx => saveCustomerManager(tx, id, data, group, priceType));
     else await prisma.customer.update({ where: { id }, data: { ...data, ...(data.manager ? { managerAcquisitionEligible: false } : {}) } });

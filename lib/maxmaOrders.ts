@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { isCardProduct } from "./cardPurchase";
 import { prisma } from "@/lib/prisma";
 import {
@@ -156,8 +157,8 @@ export function loyaltyResponse(r: LoyaltyRecalcResult | null) {
 
 const sum = (a: number[]) => a.reduce((s, x) => s + x, 0);
 
-export async function originalBonusCard(orderId: number) {
-  const first = await prisma.maxmaTask.findFirst({
+export async function originalBonusCard(orderId: number, db: Pick<typeof prisma, "maxmaTask"> = prisma) {
+  const first = await db.maxmaTask.findFirst({
     where: { orderId, action: "set" }, orderBy: { id: "asc" }, select: { payload: true },
   });
   return (first?.payload as { client?: { card?: string } } | null)?.client?.card;
@@ -179,12 +180,15 @@ type RecalcItem = { noApplyBonuses?: boolean; id: number; total: number; discoun
  * cancel-order (both best effort). MAXMA unavailable / not configured → previous discounts
  * kept, only capped by the line sums (warning logged). Never throws.
  */
-export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalcResult | null> {
+// Transfers commit changed prices, MAXMA outbox and the customer message together.
+type TransferTx = Pick<typeof prisma, "order" | "orderItem" | "product" | "maxmaTask">;
+export async function recalcOrderLoyalty(orderId: number, tx?: TransferTx): Promise<LoyaltyRecalcResult | null> {
   let code = "";
   let previous = 0;
   let loaded = false;
   try {
-    const order = await prisma.order.findUnique({
+    const db = tx ?? prisma;
+    const order = await db.order.findUnique({
       where: { id: orderId },
       select: {
         id: true,
@@ -207,18 +211,18 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
     // Older orders adopt their existing authorized spend on the first edit.
     const limit = order.bonusSpendLimit ?? previous;
     const prevCollected = order.bonusesCollected ?? 0;
-    if (!code && limit <= 0 && prevCollected <= 0) return null;
+    if (!code && limit <= 0 && prevCollected <= 0 && !(tx && order.customer.loyaltyCard && maxmaConfigured())) return null;
     const items = order.items;
     // the price type the order was placed with — the customer may have switched it since
     const customer = { ...(order.customer ?? {}), priceType: order.priceType ?? order.customer?.priceType };
 
     // Never transfer the customer's authorization to a later replacement card.
     // Old orders without a snapshot keep their existing spend as the ceiling.
-    const original = limit > 0 ? await originalBonusCard(orderId) : null;
+    const original = limit > 0 ? await originalBonusCard(orderId, db) : null;
     const sameCard = !original || original === customer.loyaltyCard?.trim();
     if (original) customer.loyaltyCard = original;
 
-    const products = await prisma.product.findMany({
+    const products = await db.product.findMany({
       where: { id: { in: items.map((i) => i.productId) } },
       select: { id: true, guid: true },
     });
@@ -234,6 +238,7 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
 
     let calc: LoyaltyResult | null = null;
     if (lines.length > 0) {
+      if (tx && !maxmaConfigured()) throw new Error("MAXMA not configured");
       if (!maxmaConfigured()) return await keepCapped(orderId, code, items, prevCollected, previous, limit, "not_configured");
       try {
         calc = await calcLoyalty({
@@ -246,6 +251,7 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
           spendAllowed: sameCard && limit > 0 && Boolean(customer.loyaltyCard?.trim()),
         });
       } catch (e) {
+        if (tx) throw e;
         return await keepCapped(orderId, code, items, prevCollected, previous, limit, e instanceof Error ? e.message : String(e), { lines, customer });
       }
     }
@@ -266,12 +272,12 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
     const collected = calc?.bonuses?.collected ?? 0;
     const total = sum(items.map((i) => i.total)) - discount - applied;
 
-    await prisma.$transaction([
+    const updates = [
       ...items
         .map((i, idx) => ({ i, d: promoLines[idx], b: bonusLines[idx] }))
         .filter(({ i, d, b }) => i.discount !== d || (i.bonusDiscount ?? 0) !== b)
-        .map(({ i, d, b }) => prisma.orderItem.update({ where: { id: i.id }, data: { discount: d, bonusDiscount: b } })),
-      prisma.order.update({
+        .map(({ i, d, b }) => db.orderItem.update({ where: { id: i.id }, data: { discount: d, bonusDiscount: b } })),
+      db.order.update({
         where: { id: orderId },
         data: {
           discount,
@@ -282,7 +288,9 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
           ...(code && !promoApplied ? { promoCode: null } : {}),
         },
       }),
-    ]);
+    ];
+    if (tx) await Promise.all(updates);
+    else await prisma.$transaction(updates);
 
     const promo: PromoRecalcResult | null = !code
       ? null
@@ -300,13 +308,17 @@ export async function recalcOrderLoyalty(orderId: number): Promise<LoyaltyRecalc
     // Keep a zero reservation open when only excluded items remain. A cancelled
     // MAXMA order cannot be edited again when an eligible item is added.
     if (promoApplied || (limit > 0 && lines.length > 0) || applied > 0 || collected > 0) {
-      await queueSetOrder(orderId, lines, { customer, promocode: promoApplied ? code : null, applyBonuses: applied });
+      const query = { customer, promocode: promoApplied ? code : null, applyBonuses: applied };
+      if (tx) await tx.maxmaTask.create({ data: { orderId, action: "set", payload: setOrderQuery(lines, query) as unknown as Prisma.InputJsonValue } });
+      else await queueSetOrder(orderId, lines, query);
       console.log(`[maxma] order site-${orderId}: recalculated, promo ${promoApplied ? discount : 0}, bonuses −${applied} +${collected}`);
     } else {
-      await enqueueMaxmaTask(orderId, "cancel");
+      if (!tx) await enqueueMaxmaTask(orderId, "cancel");
+      else if (code || previous || prevCollected || limit) await tx.maxmaTask.create({ data: { orderId, action: "cancel" } });
     }
     return { promo, bonuses };
   } catch (e) {
+    if (tx) throw e;
     console.error(`[maxma] recalcOrderLoyalty site-${orderId}:`, e);
     return {
       promo: code || !loaded ? { status: "unchanged-error", code, discount: 0, reason: "ошибка пересчёта промокода" } : null,

@@ -268,3 +268,14 @@ describe("adoptReservedBonuses (set-order reserved another amount)", () => {
     expect(adoptReservedBonuses({ ...base, requested: 300, lineTotals: [50, 30], reserved: 90, bonusRows: [60, 30] })).toBeNull();
   });
 });
+
+it("retail transfer queues the recalculated loyalty order inside the same transaction", async () => {
+  const create = vi.fn();
+  const tx = { ...db, maxmaTask: { ...db.maxmaTask, create } };
+  db.order.findUnique.mockResolvedValue({ ...promoOrder, priceType:"retail", promoCode:null, customer:{...customer, loyaltyCard:"99"} });
+  maxma.calcLoyalty.mockResolvedValue({ promo:null, bonuses:{collected:12}, bonusLines:[0,0] });
+  await recalcOrderLoyalty(7, tx as unknown as NonNullable<Parameters<typeof recalcOrderLoyalty>[1]>);
+  expect(create).toHaveBeenCalledWith({data:expect.objectContaining({orderId:7,action:"set"})});
+  expect(db.$transaction).not.toHaveBeenCalled();
+  expect(queue.enqueueMaxmaTask).not.toHaveBeenCalled();
+});
