@@ -29,8 +29,12 @@ describe("admin wholesale acquisition drilldown", () => {
     expect(d.customers[1]).toMatchObject({ ordersCount: 2, ordersTotal: 999, manager: "Manager" });
     expect(d.customers[0].orders).toBeUndefined();
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const qualifying = { status: "exported", priceType: { in: ["wholesale", "big_wholesale"] } };
+    const customers = m.customer.mock.calls[0][0];
+    expect(customers.where.orders.some).toEqual(qualifying);
+    expect(customers.select.orders.where).toEqual(qualifying);
     const query = m.grouped.mock.calls[0][0];
-    expect(query.where).toMatchObject({ status: { not: "cancelled" }, priceType: { in: ["wholesale","big_wholesale"] }, customerId: { in: [2,1] }, createdAt: { gte: start, lte: at } });
+    expect(query.where).toMatchObject({ status: "exported", priceType: { in: ["wholesale","big_wholesale"] }, customerId: { in: [2,1] }, createdAt: { gte: start, lte: at } });
   });
   it("pins the selected Moscow period to the summary snapshot", async () => {
     await GET(req("period=today&asOf=2026-12-07T20%3A59%3A00Z"));
@@ -51,7 +55,7 @@ describe("admin wholesale acquisition drilldown", () => {
   it("loads only qualifying customer's selected-period wholesale orders with stable pagination", async () => {
     const d = await (await GET(req("period=7d&customerId=1&page=2"))).json();
     expect(d.orders[0]).toMatchObject({ id: 42, statusLabel: "В 1С", total: 999 });
-    expect(m.orders.mock.calls[0][0]).toMatchObject({ where: { customerId: 1, status: { not: "cancelled" }, priceType: { in: ["wholesale","big_wholesale"] }, createdAt: { gte: start, lte: at } }, skip: 20, take: 21, orderBy: [{ createdAt: "desc" },{ id: "desc" }] });
+    expect(m.orders.mock.calls[0][0]).toMatchObject({ where: { customerId: 1, status: "exported", priceType: { in: ["wholesale","big_wholesale"] }, createdAt: { gte: start, lte: at } }, skip: 20, take: 21, orderBy: [{ createdAt: "desc" },{ id: "desc" }] });
   });
   it("keeps zero-order cohort members when assignment happened after an older order", async () => {
     m.grouped.mockResolvedValue([]); const d = await (await GET(req())).json();

@@ -1,9 +1,9 @@
 import { prisma } from "./prisma";
 import { WHOLESALE_ORDER_TYPES, wholesaleCohortRows } from "./dashboardMetrics";
 
-export const wholesaleOrderWhere = { status: { not: "cancelled" }, priceType: { in: WHOLESALE_ORDER_TYPES } };
+export const wholesaleOrderWhere = { status: "exported", priceType: { in: WHOLESALE_ORDER_TYPES } };
 
-/** Counter and drilldown share the first order + first manager qualification rule. */
+/** Counter and drilldown share the first exported order + first manager qualification rule. */
 export async function loadWholesaleCohort(range: { from: Date | null; to: Date }) {
   const rows = await prisma.customer.findMany({
     where: { managerAcquiredAt: { not: null, lte: range.to }, orders: { some: wholesaleOrderWhere } },

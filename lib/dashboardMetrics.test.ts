@@ -27,7 +27,7 @@ describe("verified new wholesale acquisition", () => {
     expect(managerAcquisitionData({manager:null,managerAcquisitionEligible:true},"New","retail",at)).toEqual({});
     expect(managerAcquisitionData({manager:null,managerAcquisitionEligible:true},null,"wholesale",at)).toEqual({});
   });
-  it("qualifies at the later of first noncancelled wholesale order and assignment, once per customer", () => {
+  it("qualifies at the later of first exported wholesale order and assignment, once per customer", () => {
     const early = new Date("2026-11-30T10:00:00Z"), later = new Date("2026-12-01T10:00:00Z");
     expect(wholesaleCohort([{managerAcquiredAt:early,orders:[{createdAt:later}]},{managerAcquiredAt:later,orders:[{createdAt:early}]},{managerAcquiredAt:early,orders:[]},{managerAcquiredAt:null,orders:[{createdAt:later}]}],new Date("2026-12-01T00:00:00Z"),at)).toBe(2);
     expect(wholesaleCohort([{managerAcquiredAt:early,orders:[{createdAt:early}]}],later,at)).toBe(0);
