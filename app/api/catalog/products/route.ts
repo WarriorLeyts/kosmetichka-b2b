@@ -224,6 +224,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const directVisibility = teamVisibility(isStaff, true);
   const where: any = {
     // скрытые в админ-панели товары покупатели не видят (корзина — ?ids= ниже — их ещё показывает)
+    ...(isStaff ? {} : { hidden: false }),
     ...photoWhere,
     ...(categoryGuids.length > 0 ? { categoryGuid: { in: categoryGuids } } : {}),
     ...(brandGuids.length > 0 ? { brandGuid: { in: brandGuids } } : {}),
@@ -250,7 +251,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
       : {}),
   };
 
-  where.AND = [...(where.AND ?? []), visibility, ...accessWhere];
+  where.AND = [...(where.AND ?? []), ...(isStaff ? [visibility] : []), ...accessWhere];
 
   if (quick.includes("promo")) where.AND = [...(where.AND ?? []), promotionProductsWhere(shownType, Date.now(), campaign)];
 
