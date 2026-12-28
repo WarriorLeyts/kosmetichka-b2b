@@ -1,3 +1,4 @@
+import { preserveGallery, gallery } from "./photo-policy.js";
 // link-images.js
 // Scans all image files under data/1c/import_files/ recursively.
 // Filename format: {productGuidNoDashes}_{imageGuidNoDashes}.jpg
@@ -87,7 +88,7 @@ async function main() {
   for (const [guid, imagePaths] of guidToImages) {
     const product = await prisma.product.findUnique({
       where: { guid },
-      select: { id: true },
+      select: { id: true, images: gallery },
     });
 
     processed++;
@@ -100,8 +101,8 @@ async function main() {
       continue;
     }
 
-    // Replace all existing images for this product
-    await prisma.productImage.deleteMany({ where: { productId: product.id } });
+    if (preserveGallery(guid, product.images)) continue;
+    await prisma.productImage.deleteMany({ where: { productId: product.id, id: { in: product.images.map(i => i.id) }, path: { startsWith: "import_files/" }, original: null, hash: null } });
 
     for (const relPath of imagePaths) {
       await prisma.productImage.create({

@@ -1,3 +1,4 @@
+import { preserveGallery, gallery } from "./photo-policy.js";
 import { databasePoolUrl } from "./database-pool.js";
 import { PrismaClient } from "@prisma/client";
 import { XMLParser } from "fast-xml-parser";
@@ -96,18 +97,16 @@ async function main() {
 
     const validImgs = imgs.filter((imgPath) => {
       const rel = String(imgPath).replace(/\\/g, "/");
-      return fs.existsSync(path.join(DATA_1C, rel));
+      return rel.startsWith("import_files/") && !rel.includes("..") && fs.existsSync(path.join(DATA_1C, rel));
     });
 
     if (!validImgs.length) { skipped++; continue; }
 
-    const product = await prisma.product.findUnique({ where: { guid: String(guid) } });
+    const product = await prisma.product.findUnique({ where: { guid: String(guid) }, select: { id: true, images: gallery } });
     if (!product) continue;
 
-    // photos a product variant points at stay (deleting them failed the whole import on the foreign key);
-    // the others are replaced by the photos from 1C
-    // фото, загруженные в админ-панели (uploads/…), остаются — 1С о них не знает
-    await prisma.productImage.deleteMany({ where: { productId: product.id, variants: { none: {} }, NOT: { path: { startsWith: "uploads/" } } } });
+    if (preserveGallery(String(guid), product.images)) { skipped++; continue; }
+    await prisma.productImage.deleteMany({ where: { productId: product.id, variants: { none: {} }, id: { in: product.images.map(i => i.id) }, path: { startsWith: "import_files/" }, original: null, hash: null } });
     const kept = new Set((await prisma.productImage.findMany({ where: { productId: product.id }, select: { path: true } })).map((i) => i.path));
 
     for (const imgPath of validImgs) {
