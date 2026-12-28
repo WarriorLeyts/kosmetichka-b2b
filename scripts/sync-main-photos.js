@@ -43,7 +43,8 @@ async function sync() {
     $select:"Ref_Key,ФайлКартинки_Key",
     $filter:"DeletionMark eq false and ФайлКартинки_Key ne guid'" + zero + "'",
   });
-  const products = await db.product.findMany({select:{guid:true,id:true,images:gallery}});
+  const where = process.argv.includes("--missing-team") ? { teamImport:true, hidden:true, images:{none:{}} } : {};
+  const products = await db.product.findMany({where,select:{guid:true,id:true,images:gallery}});
   const map = new Map(products.map(p=>[p.guid,p]));
   const counts = {checked:0, protected:0, planned:0, updated:0, blank:0, errors:0};
   for (const {Ref_Key:guid, ФайлКартинки_Key:ref} of rows) {

@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { catalogViewer } from "@/lib/catalogViewer";
-import { catalogPhotoWhere } from "@/scripts/catalog-visibility.js";
+import { catalogPhotoWhere, teamVisibility } from "@/scripts/catalog-visibility.js";
 import { ANGIOPHARM_ID, angiopharmWhere, angiopharmGranted, hiddenBrandIds, visibleBrandsWhere } from "@/lib/brandVisibility";
 import { getCampaign } from "@/lib/campaignSettings";
 import type { Campaign } from "@/lib/campaign";
@@ -220,9 +220,10 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
 
   const brandVisibility = await visibleBrandsWhere(customerId, isStaff);
   const accessWhere: Prisma.ProductWhereInput[] = [brandVisibility, ...(collection ? [angiopharmWhere() as Prisma.ProductWhereInput, wholesale ? { wholesaleStock: { gt: 0 } } : { stock: { gt: 0 } }] : [])];
+  const visibility = teamVisibility(isStaff);
+  const directVisibility = teamVisibility(isStaff, true);
   const where: any = {
     // скрытые в админ-панели товары покупатели не видят (корзина — ?ids= ниже — их ещё показывает)
-    hidden: false,
     ...photoWhere,
     ...(categoryGuids.length > 0 ? { categoryGuid: { in: categoryGuids } } : {}),
     ...(brandGuids.length > 0 ? { brandGuid: { in: brandGuids } } : {}),
@@ -249,7 +250,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
       : {}),
   };
 
-  where.AND = [...(where.AND ?? []), ...accessWhere];
+  where.AND = [...(where.AND ?? []), visibility, ...accessWhere];
 
   if (quick.includes("promo")) where.AND = [...(where.AND ?? []), promotionProductsWhere(shownType, Date.now(), campaign)];
 
@@ -310,7 +311,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   if (Number.isInteger(relatedParam) && relatedParam > 0) {
     const kind = searchParams.get("kind") === "similar" ? "similar" : "together";
     const ids = await relatedIds(relatedParam, kind, wholesale, isStaff, customerId);
-    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: accessWhere }, include, omit }) : [];
+    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: [directVisibility, ...accessWhere] }, include, omit }) : [];
     const order = new Map(ids.map((id, i) => [id, i]));
     found.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     return NextResponse.json({ products: found.map(applyPrices), total: found.length, page: 1, hasMore: false });
@@ -341,7 +342,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const idsParam = searchParams.get("ids");
   if (idsParam !== null) {
     const ids = [...new Set(idsParam.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 120);
-    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: accessWhere }, include, omit }) : [];
+    const found = ids.length ? await prisma.product.findMany({ where: { id: { in: ids }, ...photoWhere, AND: [directVisibility, ...accessWhere] }, include, omit }) : [];
     return NextResponse.json({ products: found.map(applyPrices), total: found.length, page: 1, hasMore: false });
   }
 
@@ -448,7 +449,7 @@ async function catalogProducts(request: Request, cookieStore: Awaited<ReturnType
   const pageIds = sortedIds.ids.slice((page - 1) * limit, page * limit);
 
   const products = await prisma.product.findMany({
-    where: { id: { in: pageIds }, hidden: false, ...photoWhere, AND: accessWhere },
+    where: { id: { in: pageIds }, ...photoWhere, AND: [visibility, ...accessWhere] },
     include,
     omit,
   });

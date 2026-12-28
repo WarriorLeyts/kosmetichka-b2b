@@ -1,4 +1,4 @@
-import { exec } from "child_process";
+import { exec, execFile } from "child_process";
 import path from "path";
 import { appRoot } from "@/lib/syncRunner";
 
@@ -14,7 +14,14 @@ export function runBarcodesSync(): void {
   running = true;
   const script = path.join(appRoot(), "scripts", "import-barcodes.js");
   exec(`node "${script}" --all`, { cwd: process.cwd(), maxBuffer: 8 * 1024 * 1024, timeout: 10 * 60_000 }, (err, stdout, stderr) => {
-    running = false;
+    // Independent of XML delivery. A missing product can have a barcode in 1C
+    // even if it has never appeared in import.xml.
+    execFile(process.execPath, [path.join(appRoot(), "scripts", "import-missing-products.js"), "--apply"],
+      { timeout: 10 * 60_000 }, (error, output, errors) => {
+        if (error) console.error("[catalog-discovery]", error.message, errors);
+        else console.log("[catalog-discovery]", output.trim());
+        running = false;
+      });
     if (err) console.error("[barcodes-sync] error:", err.message, stderr);
     else console.log("[barcodes-sync]", stdout.trim().split("\n").slice(-3).join(" | "));
   });

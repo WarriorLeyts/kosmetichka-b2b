@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogPhotoWhere, hasCatalogPhoto } from "../scripts/catalog-visibility.js";
+import { catalogPhotoWhere, hasCatalogPhoto, teamVisibility } from "../scripts/catalog-visibility.js";
 
 describe("photo-less nomenclature visibility", () => {
   it("requires a real attached path for customers and does not restrict verified staff", () => {
@@ -16,4 +16,10 @@ describe("photo-less nomenclature visibility", () => {
     expect(hasCatalogPhoto(product)).toBe(true);
     expect(product.hidden).toBe(false);
   });
+});
+
+it("keeps Team-only products out of customer searches and cart lookups", () => {
+  expect(teamVisibility(false)).toEqual({hidden:false});
+  expect(teamVisibility(false,true)).toEqual({OR:[{hidden:false},{teamImport:false}]});
+  expect(teamVisibility(true)).toEqual({OR:[{hidden:false},{teamImport:true}]});
 });

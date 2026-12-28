@@ -35,3 +35,10 @@ export function catalogPhotoWhere(staff = false) {
 export function hasCatalogPhoto(product) {
   return Array.isArray(product.images) && product.images.some(image => typeof image.path === "string" && image.path.trim().length > 0);
 }
+
+// Hidden Team discoveries must also stay out of public direct-ID (cart) lookups.
+// Ordinary legacy cart items keep their existing behaviour.
+export function teamVisibility(staff, direct = false) {
+  if (staff) return direct ? {} : { OR: [{ hidden: false }, { teamImport: true }] };
+  return direct ? { OR: [{ hidden: false }, { teamImport: false }] } : { hidden: false };
+}

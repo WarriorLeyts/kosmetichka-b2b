@@ -55,13 +55,7 @@ export async function restoreBalances(db, products) {
   const active = new Set(meta.filter(r => r.ТипНоменклатуры === "Запас" && r.Недействителен === false &&
     r.DeletionMark === false && r.ИсключитьИзПрайсЛистов === false).map(r => r.Ref_Key));
   const eligible = products.filter(p => active.has(p.guid));
-  const rows = await odataGet(balance, { $top: 100000 });
-  if (!rows.length || rows.length >= 100000) throw Error("Неполный отчёт по складам");
-  const splits = indexRows(rows);
-  for (const guid of warehouses.slice(0, 2)) {
-    if (!rows.some(r => r.СтруктурнаяЕдиница_Key === guid && Number(r.КоличествоBalance) > 0))
-      throw Error("Нет данных склада в отчёте 1С");
-  }
+  const splits = await readStockReport();
   await confirmZeros(eligible.filter(p => !splits.has(p.guid) || (p.stock > 0 && !total(splits.get(p.guid)))).map(p => p.guid), splits);
   const categories = originalPerfumeCategories(await db.category.findMany({ select: { guid: true, name: true, parentGuid: true } }));
   const policy = await loadCategoryCSettings(db);
@@ -109,4 +103,15 @@ export async function checkMissing(db, presentGuids, label, verify = restoreBala
   } catch (err) {
     console.error("[1c] Проверка прервана, неподтверждённые остатки сохранены:", label, err.message);
   }
+}
+
+export async function readStockReport() {
+  const rows = await odataGet(balance, { $top: 100000 });
+  if (!rows.length || rows.length >= 100000) throw Error("Неполный отчёт по складам");
+  const splits = indexRows(rows);
+  for (const guid of warehouses.slice(0, 2)) {
+    if (!rows.some(r => r.СтруктурнаяЕдиница_Key === guid && Number(r.КоличествоBalance) > 0))
+      throw Error("Нет данных склада в отчёте 1С");
+  }
+  return splits;
 }

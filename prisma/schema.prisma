@@ -66,6 +66,8 @@ model Product {
   /// product page, related strips, sitemap). Prices / stock still come from 1C.
   assortmentEnabled Boolean @default(false)
   hidden          Boolean @default(false)
+  /// Staff-only discovery from 1C. Customer visibility is still controlled by hidden.
+  teamImport Boolean @default(false)
   /// the description was edited in the admin panel — the 1C import no longer overwrites it
   descriptionManual Boolean @default(false)
   seoTitle        String?
