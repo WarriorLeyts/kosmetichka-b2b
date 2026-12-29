@@ -28,17 +28,24 @@ export function productExcluded(product, ids) {
   return ids.includes(product.brandGuid) || (ids.includes(ANGIOPHARM_ID) && (isAngiopharm(product.name) || isAngiopharm(product.brand?.name)));
 }
 
-/** Products without an attached photo are staff-only; order snapshots are deliberately separate. */
+// Do not use stock here: sold-out products stay discoverable. A cost or
+// campaign price alone is not a regular customer selling price.
+const sellingTypes = ["retail", "discount", "wholesale", "big_wholesale"];
+export function hasCatalogPrice(product) {
+  return product.prices?.some(p => sellingTypes.includes(p.priceType) && p.price > 0) === true;
+}
 export function catalogPhotoWhere(staff = false) {
-  return staff ? {} : { images: { some: { path: { not: "" } } } };
+  return staff ? {} : {
+    images: { some: { path: { not: "" } } },
+    prices: { some: { priceType: { in: sellingTypes }, price: { gt: 0 } } },
+  };
 }
 export function hasCatalogPhoto(product) {
   return Array.isArray(product.images) && product.images.some(image => typeof image.path === "string" && image.path.trim().length > 0);
 }
 
-// Hidden Team discoveries must also stay out of public direct-ID (cart) lookups.
-// Ordinary legacy cart items keep their existing behaviour.
+// Customer direct-ID lookups must also respect manual visibility.
 export function teamVisibility(staff, direct = false) {
   if (staff) return direct ? {} : { OR: [{ hidden: false }, { teamImport: true }] };
-  return direct ? { OR: [{ hidden: false }, { teamImport: false }] } : { hidden: false };
+  return { hidden: false };
 }

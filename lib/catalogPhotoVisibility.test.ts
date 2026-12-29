@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { catalogPhotoWhere, hasCatalogPhoto, teamVisibility } from "../scripts/catalog-visibility.js";
+import { catalogPhotoWhere, hasCatalogPhoto, hasCatalogPrice, teamVisibility } from "../scripts/catalog-visibility.js";
 
 describe("photo-less nomenclature visibility", () => {
   it("requires a real attached path for customers and does not restrict verified staff", () => {
-    expect(catalogPhotoWhere()).toEqual({ images: { some: { path: { not: "" } } } });
+    expect(catalogPhotoWhere()).toMatchObject({ images: { some: { path: { not: "" } } } });
     expect(catalogPhotoWhere(true)).toEqual({});
     expect(hasCatalogPhoto({ images: [] })).toBe(false);
     expect(hasCatalogPhoto({ images: [{ path: "" }] })).toBe(false);
@@ -20,6 +20,13 @@ describe("photo-less nomenclature visibility", () => {
 
 it("keeps Team-only products out of customer searches and cart lookups", () => {
   expect(teamVisibility(false)).toEqual({hidden:false});
-  expect(teamVisibility(false,true)).toEqual({OR:[{hidden:false},{teamImport:false}]});
+  expect(teamVisibility(false,true)).toEqual({hidden:false});
   expect(teamVisibility(true)).toEqual({OR:[{hidden:false},{teamImport:true}]});
+});
+
+it("requires a selling price even when photographed and keeps out-of-stock items", () => {
+  expect(catalogPhotoWhere()).toMatchObject({prices:{some:{price:{gt:0}}}});
+  expect(hasCatalogPrice({stock:0,prices:[{priceType:"retail",price:99}]})).toBe(true);
+  for (const prices of [[],[{priceType:"retail",price:0}],[{priceType:"cost",price:50}]])
+    expect(hasCatalogPrice({prices})).toBe(false);
 });

@@ -74,7 +74,7 @@ async function run() {
     if (!apply) continue;
     try {
       await db.product.create({data:{
-        guid,name:r.Description.trim(),article:r.Code,hidden:true,teamImport:true,stock,wholesaleStock,
+        guid,name:r.Description.trim(),article:r.Code,hidden:false,teamImport:true,stock,wholesaleStock,
         hasDiscount:prices.some(p=>p.priceType==="discount"),categoryGuid,categoryGuid1C:categoryGuid,barcode:barcodes.find(b=>!b.unitRef)?.barcode??barcodes[0]?.barcode??null,
         prices:{create:prices},barcodes:{create:barcodes},
         warehouseStock:{create:split.map(w=>({warehouseGuid:w.guid,qty:w.qty}))},

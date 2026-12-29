@@ -1,4 +1,4 @@
-import { catalogPhotoWhere, hasCatalogPhoto } from "@/scripts/catalog-visibility.js";
+import { catalogPhotoWhere, hasCatalogPhoto, hasCatalogPrice } from "@/scripts/catalog-visibility.js";
 import { brandProductExcluded, visibleBrandsWhere } from "@/lib/brandVisibility";
 import { getCampaign } from "@/lib/campaignSettings";
 import { cache } from "react";
@@ -34,7 +34,7 @@ const getProduct = cache(async (id: number) => {
       },
     },
   });
-  return product && hasCatalogPhoto(product) && !(await brandProductExcluded(product)) ? product : null;
+  return product && hasCatalogPhoto(product) && hasCatalogPrice(product) && !(await brandProductExcluded(product)) ? product : null;
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {

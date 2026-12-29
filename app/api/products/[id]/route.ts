@@ -1,6 +1,6 @@
 import { withPromotionLabel } from "@/lib/promotionProducts";
 import { catalogViewer } from "@/lib/catalogViewer";
-import { hasCatalogPhoto } from "@/scripts/catalog-visibility.js";
+import { hasCatalogPhoto, hasCatalogPrice } from "@/scripts/catalog-visibility.js";
 import { brandProductExcluded } from "@/lib/brandVisibility";
 import { getCampaign } from "@/lib/campaignSettings";
 import { productJson } from "@/lib/productResponse";
@@ -50,7 +50,7 @@ export async function GET(
   if (!staff && (product.hidden || await brandProductExcluded(product, customer?.id ? Number(customer.id) : null))) {
     return productJson({ error: "Товар не найден — возможно, его убрали из каталога" }, { status: 404 });
   }
-  const photoMissing = !hasCatalogPhoto(product);
+  const photoMissing = !hasCatalogPhoto(product) || !hasCatalogPrice(product);
   let ownOrder: { id: number } | null = null;
   if (!photoStaff && photoMissing) {
     ownOrder = customer?.id ? await prisma.order.findFirst({

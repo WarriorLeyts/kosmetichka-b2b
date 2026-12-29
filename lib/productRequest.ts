@@ -1,5 +1,5 @@
 import { visibleBrandsWhere } from "@/lib/brandVisibility";
-import { hasCatalogPhoto } from "@/scripts/catalog-visibility.js";
+import { hasCatalogPhoto, hasCatalogPrice } from "@/scripts/catalog-visibility.js";
 import { getCampaign } from "@/lib/campaignSettings";
 import { prisma } from "@/lib/prisma";
 import { priceFor, resolveCustomerPriceType } from "@/lib/pricing";
@@ -48,7 +48,7 @@ export async function buildProductRequest(
     },
   });
   if (!product) return { error: "Товар не найден" };
-  if (!hasCatalogPhoto(product)) {
+  if (!hasCatalogPhoto(product) || !hasCatalogPrice(product)) {
     const existing = ownOrderId ? await prisma.orderItem.findFirst({ where: { orderId: ownOrderId, productId }, select: { id: true } }) : null;
     if (!existing) return { error: "Товар не найден" };
   }

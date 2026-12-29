@@ -24,7 +24,7 @@ export async function GET() {
 
   const [items, me, missingCount] = await Promise.all([
     prisma.wishlistItem.findMany({
-      where: { customerId, product: { ...catalogPhotoWhere(), AND: [await visibleBrandsWhere(customerId)] } },
+      where: { customerId, product: { hidden: false, ...catalogPhotoWhere(), AND: [await visibleBrandsWhere(customerId)] } },
       orderBy: { createdAt: "desc" },
       include: {
         product: {
