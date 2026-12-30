@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import { odataGet, odataAll } from "./onec-odata.js";
 import { fetchAllBarcodes, unitNames } from "./onec-barcodes.js";
+import { planPriceImport, PROMO_SELECTION_KEY, readPromoPriceSelection } from "./promo-price-import.js";
 import { activeItem, sellingPrices } from "./missing-products.js";
 import { wholesaleAvailable, CONCEPT_GUID } from "./onec-helpers.js";
 import { shopReserve, originalPerfumeCategories } from "./wholesale-stock-policy.js";
@@ -56,10 +57,14 @@ async function run() {
   const cats = new Set(categories.map(c=>c.guid));
   const originals = originalPerfumeCategories(categories);
   const policy = await loadCategoryCSettings(db);
+  // Newly discovered GUIDs can predate today's XML delta. Use the same
+  // verified 1C campaign snapshot as the regular price importer on creation.
+  const selection = readPromoPriceSelection((await db.cmsSetting.findUnique({ where: { key: PROMO_SELECTION_KEY } }))?.value);
   const counts = {eligible:0,withRetail:0,withPhoto:0,withBarcode:0,stocked:0,created:0};
   for (const r of missing) {
     const guid = r.Ref_Key;
-    const prices = sellingPrices(priceRows.get(guid)??[],types);
+    const incoming = sellingPrices(priceRows.get(guid)??[],types);
+    const prices = planPriceImport([], incoming, { selection, productGuid: guid }).upserts;
     if (prices.some(p=>p.priceType==="retail")) counts.withRetail++;
     const barcodes = codes.get(guid)??[];
     const split = stockMap.get(guid)??[];

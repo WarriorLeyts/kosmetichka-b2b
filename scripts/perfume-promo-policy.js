@@ -1,3 +1,4 @@
+import { campaignFromSettings, preserveCampaignPrices } from './campaign-policy.js';
 import { normalizePriceType } from './price-types.js';
 import { PROMO_SELECTION_KEY, readPromoPriceSelection } from './promo-price-import.js';
 
@@ -67,6 +68,24 @@ export async function refreshPerfumePromoFlags(db) {
   ]);
   const originals = originalPerfumeGroups(categories), perfume = descendants(categories, [PERFUME_ROOT]);
   const eligible = products.filter(p => eligibleProduct(p, perfume, originals)).map(p => p.guid);
+  // A product created after the campaign snapshot can be absent from every
+  // incremental XML offer. Repair missing rows before enabling the shared rate.
+  if (eligible.length) {
+    const promo = await db.cmsSetting.findUnique({ where: { key: 'promo' } });
+    if (preserveCampaignPrices(campaignFromSettings(promo?.value))) {
+      const expected = readPromoPriceSelection(selection);
+      const present = await db.productPrice.findMany({
+        where: { productGuid: { in: eligible }, priceType: 'promo_retail' },
+        select: { productGuid: true },
+      });
+      const seen = new Set(present.map(p => p.productGuid));
+      const data = eligible.flatMap(productGuid => {
+        const price = expected?.get(productGuid)?.get('promo_retail');
+        return price && !seen.has(productGuid) ? [{ productGuid, priceType: 'promo_retail', price }] : [];
+      });
+      if (data.length) await db.productPrice.createMany({ data, skipDuplicates: true });
+    }
+  }
   const enabled = await db.product.updateMany({ where: { guid: { in: eligible }, universalPromoRetail: false }, data: { universalPromoRetail: true } });
   const disabled = await db.product.updateMany({ where: { guid: { notIn: eligible }, universalPromoRetail: true }, data: { universalPromoRetail: false } });
   return { checked: products.length, enabled: enabled.count, disabled: disabled.count };
