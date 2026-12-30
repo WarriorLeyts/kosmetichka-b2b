@@ -150,7 +150,7 @@ describe("notify → web push", () => {
     expect(init.headers.TTL).toMatch(/^\d+$/);
     expect(init.headers.Authorization).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
     const payload = JSON.parse(decrypt(Buffer.from(init.body), ua).toString());
-    expect(payload).toMatchObject({ title: "Сообщение по заказу №5", body: "Здравствуйте", link: "/order/5", kind: "chat" });
+    expect(payload).toMatchObject({ title: "Сообщение по заказу №5", body: "Здравствуйте", link: "/order/5?tab=chat", kind: "chat" });
 
     expect(db.webPushSubscription.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [2] } } });
   });
