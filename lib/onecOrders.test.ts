@@ -21,6 +21,24 @@ describe("site orders → «Заказ покупателя» in 1С over OData"
     expect(moscowLocal(new Date("2026-11-08T12:14:11Z"))).toBe("2026-11-08T15:14:11");
   });
 
+  it.each([undefined, null, "", "00000000-0000-0000-0000-000000000000"])("fills missing no-VAT references (%s) without repricing", (empty) => {
+    const order = { id: 719, items: [
+      { guid: "a", quantity: 2, price: 360, total: 720, discount: 20, bonusDiscount: 174 },
+      { guid: "b", quantity: 1, price: 310, total: 310, discount: 0, bonusDiscount: 84 },
+    ] };
+    const build = (mode: string) => buildOrderBody(order, {
+      template: { НалогообложениеНДС: mode, Запасы: [{ СтавкаНДС_Key: empty }] },
+      at: new Date("2026-12-30T12:00:00Z"),
+    }) as Record<string, any>;
+    const exempt = build("НеОблагаетсяНДС");
+    const other = build("ОблагаетсяНДС");
+    expect(exempt.Запасы).toEqual(other.Запасы.map((row: object) => ({
+      ...row, СтавкаНДС_Key: "0bf9235d-e0a9-11f0-ae3b-8cefff82df07",
+    })));
+    expect(exempt.СуммаДокумента).toBe(752);
+    expect(other.Запасы[0].СтавкаНДС_Key).toBe(empty || undefined);
+  });
+
   it("builds the document: template fields, lines with discounts, total", () => {
     const template = {
       Организация_Key: "org", СтруктурнаяЕдиницаРезерв_Key: "store", НалогообложениеНДС: "НеОблагаетсяНДС", Ответственный_Key: "someone",

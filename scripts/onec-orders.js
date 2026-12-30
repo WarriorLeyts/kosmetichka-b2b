@@ -8,6 +8,8 @@ import { odataAll, odataCreate, odataGet, odataPatch } from "./onec-odata.js";
 import { cmlComment } from "./onec-order-comment.js";
 
 export const EMPTY = "00000000-0000-0000-0000-000000000000";
+// Catalog_СтавкиНДС: «Без НДС» is a real reference, distinct from zero percent and an empty GUID.
+const NO_VAT = "0bf9235d-e0a9-11f0-ae3b-8cefff82df07";
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ENTITY = "Document_ЗаказПокупателя";
 const PRODUCT_TYPE = "StandardODATA.Catalog_Номенклатура";
@@ -88,6 +90,8 @@ export function buildOrderBody(order, ctx) {
   ].map(([Вид, Представление], i) => ({ LineNumber: String(i + 1), Вид, Представление }));
 
   const tplLine = (tpl.Запасы || [])[0] || {};
+  const vat = body.НалогообложениеНДС === "НеОблагаетсяНДС" && (!tplLine.СтавкаНДС_Key || tplLine.СтавкаНДС_Key === EMPTY)
+    ? NO_VAT : tplLine.СтавкаНДС_Key;
   const store = body.СтруктурнаяЕдиницаРезерв_Key;
   body.Запасы = aggregateAssortmentLines(perfumeBundleExportPrices(order.items)).map((it, i) => {
     const total = Number(it.total) || 0;
@@ -111,7 +115,7 @@ export function buildOrderBody(order, ctx) {
       row.ЕдиницаИзмерения = unit;
       row.ЕдиницаИзмерения_Type = UNIT_TYPE;
     }
-    if (tplLine.СтавкаНДС_Key) row.СтавкаНДС_Key = tplLine.СтавкаНДС_Key;
+    if (vat) row.СтавкаНДС_Key = vat;
     if (store) row.СтруктурнаяЕдиницаРезерв_Key = store;
     return row;
   });
