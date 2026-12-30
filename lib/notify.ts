@@ -75,14 +75,15 @@ export async function notify(customerIds: number | number[], msg: NotifyMessage)
       });
     }
     const short = body.length > 180 ? body.slice(0, 177) + "…" : body;
-    const web = sendWebPushToCustomers(ids, { title, body: short, link, kind: msg.kind, tag: link ?? undefined }, msg.kind === "promo" ? "normal" : "high");
+    const pushLink = msg.kind === "chat" && link && /^\/order\/\d+$/.test(link) ? link + "?tab=chat" : link;
+    const web = sendWebPushToCustomers(ids, { title, body: short, link: pushLink, kind: msg.kind, tag: link ?? undefined }, msg.kind === "promo" ? "normal" : "high");
     const tokens = await prisma.pushToken.findMany({ where: { customerId: { in: ids } }, select: { token: true } });
     const expo = await sendPush(
       tokens.map((t) => ({
         to: t.token,
         title,
         body: short,
-        data: { link, kind: msg.kind },
+        data: { link: pushLink, kind: msg.kind },
         sound: "default",
         channelId: msg.kind === "promo" ? "promo" : "default",
         priority: msg.kind === "promo" ? "default" : "high",

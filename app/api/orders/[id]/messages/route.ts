@@ -19,7 +19,7 @@ async function getCustomer() {
 }
 
 export async function GET(
-  _: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const customer = await getCustomer();
@@ -31,6 +31,17 @@ export async function GET(
   const order = await prisma.order.findUnique({ where: { id: orderId } });
   if (!order || order.customerId !== customer.id) {
     return NextResponse.json({ error: "Заказ не найден" }, { status: 404 });
+  }
+
+  if (new URL(request.url).searchParams.get("unread") === "1") {
+    const unread = await prisma.orderMessage.count({
+      where: {
+        orderId, source: "customer",
+        OR: [{ userId: { not: null } }, { isFromPicker: true }],
+        ...(order.customerChatSeenAt ? { createdAt: { gt: order.customerChatSeenAt } } : {}),
+      },
+    });
+    return NextResponse.json({ unread }, { headers: { "Cache-Control": "private, no-store" } });
   }
 
   const msgs = await prisma.orderMessage.findMany({
