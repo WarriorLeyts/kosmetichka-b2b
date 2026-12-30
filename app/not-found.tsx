@@ -17,7 +17,7 @@ export default function NotFound() {
         </p>
         <Link
           href="/catalog"
-          className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 font-black text-white"
+          className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-[image:var(--gradient)] font-black text-white"
         >
           Перейти в каталог
         </Link>

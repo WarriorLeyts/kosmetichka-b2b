@@ -29,7 +29,7 @@ function renderDescription(text: string) {
       nodes.push(
         <h3
           key={`h${i}`}
-          className="mt-5 first:mt-0 bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 bg-clip-text text-sm font-black text-transparent md:text-base"
+          className="mt-5 first:mt-0 bg-[image:var(--gradient)] bg-clip-text text-sm font-black text-transparent md:text-base"
         >
           {part.slice(2, -2)}
         </h3>
@@ -218,7 +218,7 @@ export function ProductPageClient({
       {/* ── Mobile floating back button — always visible while scrolling ── */}
       <button
         onClick={() => goBack()}
-        className="app-float-back fixed left-4 z-40 flex md:hidden items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 px-4 py-2.5 text-sm font-black text-white shadow-xl transition active:scale-95"
+        className="app-float-back fixed left-4 z-40 flex md:hidden items-center gap-1.5 rounded-full bg-[image:var(--gradient)] px-4 py-2.5 text-sm font-black text-white shadow-xl transition active:scale-95"
         style={{ color: "#fff" }}
         aria-label="Назад в каталог"
       >
@@ -232,7 +232,7 @@ export function ProductPageClient({
           <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-400">
             <button
               onClick={() => goBack()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 px-4 py-2 text-sm font-black text-white shadow-md transition hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[image:var(--gradient)] px-4 py-2 text-sm font-black text-white shadow-md transition hover:opacity-90"
               style={{ color: "#fff" }}
             >
               ← Назад в каталог
@@ -275,7 +275,7 @@ export function ProductPageClient({
               </div>
 
               {/* Title */}
-              <h1 className="text-xl font-black leading-tight md:text-3xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 bg-clip-text text-transparent">
+              <h1 className="text-xl font-black leading-tight md:text-3xl bg-[image:var(--gradient)] bg-clip-text text-transparent">
                 {product.name}
               </h1>
 
@@ -352,7 +352,7 @@ export function ProductPageClient({
                       </div>
                       <button
                         onClick={openCart}
-                        className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 text-sm font-black text-white shadow-md transition hover:opacity-90"
+                        className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[image:var(--gradient)] text-sm font-black text-white shadow-md transition hover:opacity-90"
                         style={{ color: "#fff" }}
                       >
                         <ShoppingCart size={16} />
@@ -363,7 +363,7 @@ export function ProductPageClient({
                     <button
                       onClick={handleAddToCart}
                       disabled={loadingVariants}
-                      className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 text-sm font-black text-white shadow-md transition hover:opacity-90 disabled:opacity-70"
+                      className="flex h-12 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[image:var(--gradient)] text-sm font-black text-white shadow-md transition hover:opacity-90 disabled:opacity-70"
                       style={{ color: "#fff" }}
                     >
                       <ShoppingCart size={16} />
@@ -533,7 +533,7 @@ export function ProductPageClient({
         {/* ── Related products ─────────────────────────────────────────── */}
         {relatedProducts.length > 0 && (
           <section id="related" className="mx-auto max-w-7xl scroll-mt-32 px-4 pb-12 md:px-6">
-            <h2 className="mb-5 bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 bg-clip-text text-xl font-black text-transparent md:text-2xl">
+            <h2 className="mb-5 bg-[image:var(--gradient)] bg-clip-text text-xl font-black text-transparent md:text-2xl">
               Похожие товары
             </h2>
             <div className="product-grid grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
@@ -634,7 +634,7 @@ export function ProductPageClient({
               <button
                 onClick={submitVariants}
                 disabled={totalSelected === 0}
-                className="flex-1 rounded-xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 py-2.5 text-sm font-bold text-white disabled:opacity-40"
+                className="flex-1 rounded-xl bg-[image:var(--gradient)] py-2.5 text-sm font-bold text-white disabled:opacity-40"
               >
                 В корзину {totalSelected > 0 ? `(${totalSelected})` : ""}
               </button>

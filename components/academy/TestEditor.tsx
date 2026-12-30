@@ -233,7 +233,7 @@ export default function TestEditor({ initial }: { initial: EditorTest }) {
           type="button"
           onClick={save}
           disabled={saving}
-          className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-2xl bg-gradient-to-r from-pink-500 to-purple-500 px-6 text-sm font-black text-white disabled:opacity-60"
+          className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-2xl bg-[image:var(--gradient)] px-6 text-sm font-black text-white disabled:opacity-60"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           {initial.id ? "Сохранить" : "Создать тест"}

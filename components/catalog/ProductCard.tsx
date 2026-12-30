@@ -506,7 +506,7 @@ function ProductCardBase({ product, addToCart }: Props) {
               <button
                 onClick={submitVariants}
                 disabled={totalSelected === 0}
-                className="flex-1 rounded-xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 py-2.5 text-sm font-bold text-white disabled:opacity-40"
+                className="flex-1 rounded-xl bg-[image:var(--gradient)] py-2.5 text-sm font-bold text-white disabled:opacity-40"
               >
                 В корзину {totalSelected > 0 ? `(${totalSelected})` : ""}
               </button>

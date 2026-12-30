@@ -175,7 +175,7 @@ export default function TestRunner({ slug, title, description, passScore, timeLi
               aria-current={i === index ? "step" : undefined}
               className={`h-8 min-w-8 cursor-pointer rounded-xl px-2 text-xs font-black transition ${
                 i === index
-                  ? "bg-gradient-to-r from-pink-500 to-purple-500 text-white"
+                  ? "bg-[image:var(--gradient)] text-white"
                   : done
                     ? "bg-purple-100 text-purple-700"
                     : "border border-slate-200 bg-white text-slate-500"
@@ -254,7 +254,7 @@ export default function TestRunner({ slug, title, description, passScore, timeLi
           disabled={submitting}
           className={`ml-auto h-12 cursor-pointer rounded-2xl px-6 font-black text-white disabled:opacity-60 ${
             isLast || unanswered === 0
-              ? "bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700"
+              ? "bg-[image:var(--gradient)]"
               : "bg-slate-400"
           }`}
         >
@@ -309,7 +309,7 @@ function ResultView({ result, title }: { result: Result; title: string }) {
           </button>
           <Link
             href="/academy"
-            className="inline-flex h-11 items-center rounded-2xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 px-5 font-black text-white"
+            className="inline-flex h-11 items-center rounded-2xl bg-[image:var(--gradient)] px-5 font-black text-white"
           >
             К списку тестов
           </Link>

@@ -19,7 +19,7 @@ export default async function AcademyLayout({ children }: { children: React.Reac
           <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-2">
             <Link href={staff.role === HR_ROLE ? "/academy/results" : "/academy"} className="flex items-center gap-2 text-lg font-black">
               <GraduationCap className="h-6 w-6 text-pink-500" />
-              <span className="bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 bg-clip-text text-transparent">
+              <span className="bg-[image:var(--gradient)] bg-clip-text text-transparent">
                 Тесты Косметички
               </span>
             </Link>

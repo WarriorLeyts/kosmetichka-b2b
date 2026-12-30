@@ -99,7 +99,7 @@ export default function RegisterForm() {
         >
           <div className="mb-7 text-center">
             <GraduationCap className="mx-auto mb-3 h-10 w-10 text-pink-500" />
-            <h1 className="bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 bg-clip-text text-3xl font-black text-transparent">
+            <h1 className="bg-[image:var(--gradient)] bg-clip-text text-3xl font-black text-transparent">
               Регистрация сотрудника
             </h1>
             <p className="mt-2 text-sm font-semibold text-slate-500">
@@ -200,7 +200,7 @@ export default function RegisterForm() {
             <button
               type="submit"
               disabled={loading}
-              className="h-12 w-full cursor-pointer rounded-2xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 font-black text-white disabled:opacity-60"
+              className="h-12 w-full cursor-pointer rounded-2xl bg-[image:var(--gradient)] font-black text-white disabled:opacity-60"
             >
               {loading ? "Создаём аккаунт…" : "Зарегистрироваться"}
             </button>

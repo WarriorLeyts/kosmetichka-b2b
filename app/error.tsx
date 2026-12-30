@@ -30,7 +30,7 @@ export default function GlobalError({
         <div className="flex flex-col gap-3">
           <button
             onClick={reset}
-            className="h-12 w-full rounded-2xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 font-black text-white"
+            className="h-12 w-full rounded-2xl bg-[image:var(--gradient)] font-black text-white"
           >
             Попробовать снова
           </button>

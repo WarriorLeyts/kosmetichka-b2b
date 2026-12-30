@@ -77,7 +77,7 @@ export default async function ResultsPage({ searchParams }: { searchParams: Prom
               href={s ? `/academy/results?store=${encodeURIComponent(s)}` : "/academy/results"}
               aria-current={s === store ? "page" : undefined}
               className={`rounded-xl px-3 py-1.5 ${
-                s === store ? "bg-gradient-to-r from-pink-500 to-purple-500 text-white" : "border border-slate-200 bg-white text-slate-600 hover:border-pink-300"
+                s === store ? "bg-[image:var(--gradient)] text-white" : "border border-slate-200 bg-white text-slate-600 hover:border-pink-300"
               }`}
             >
               {s ?? "Все магазины"}

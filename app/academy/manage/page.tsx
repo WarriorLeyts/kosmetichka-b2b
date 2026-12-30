@@ -35,7 +35,7 @@ export default async function ManageTests({ searchParams }: { searchParams: Prom
         </div>
         <Link
           href="/academy/manage/new"
-          className="inline-flex h-11 items-center gap-2 rounded-2xl bg-gradient-to-r from-pink-500 to-purple-500 px-5 text-sm font-black text-white"
+          className="inline-flex h-11 items-center gap-2 rounded-2xl bg-[image:var(--gradient)] px-5 text-sm font-black text-white"
         >
           <Plus className="h-4 w-4" /> Новый тест
         </Link>

@@ -9,11 +9,11 @@
   --brand-pink: #EF419A;
   --app-pink: #e82c87;
   --app-violet: #8b3dff;
-  --grad-primary: linear-gradient(90deg, #8b1ee6 0%, #c21ad0 50%, #f0388f 100%);
-  --grad-cart: linear-gradient(90deg, #8b3dff 0%, #b832e0 50%, #e82c87 100%);
-  --grad-cta: linear-gradient(90deg, #6a2bf0 0%, #b62ee6 50%, #f0388f 100%);
-  --grad-scan: linear-gradient(135deg, #EF419A 0%, #A93BF2 100%);
-  --grad-text: linear-gradient(90deg, #6a2bf0, #b62ee6, #f0388f);
+  --grad-primary: var(--gradient);
+  --grad-cart: var(--gradient);
+  --grad-cta: var(--gradient);
+  --grad-scan: var(--gradient);
+  --grad-text: var(--gradient);
 
   --page: #ffffff;
   --cell: #ffffff;
@@ -55,7 +55,7 @@
   /* старые переменные сайта → палитра приложения */
   --pink: #e82c87;
   --violet: #8b3dff;
-  --gradient: var(--grad-cart);
+  --gradient: linear-gradient(180deg, #913AFF, #7615EA);
   --bg: var(--page);
   --card: var(--cell);
   --text: var(--label);
@@ -130,13 +130,13 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    linear-gradient(80deg, rgba(239, 65, 154, 0.13) 0%, rgba(255, 255, 255, 0) 50%, rgba(155, 110, 240, 0.16) 100%),
+    linear-gradient(80deg, rgba(145, 58, 255, 0.13) 0%, rgba(255, 255, 255, 0) 50%, rgba(155, 110, 240, 0.16) 100%),
     #ffffff;
 }
 html[data-theme="dark"] body::before {
   background:
     linear-gradient(180deg, rgba(23, 13, 37, 0) 0%, rgba(23, 13, 37, 0.35) 50%, rgba(23, 13, 37, 0) 100%),
-    linear-gradient(75deg, rgba(214, 48, 150, 0.42) 0%, rgba(23, 13, 37, 0) 50%, rgba(110, 32, 210, 0.5) 100%),
+    linear-gradient(75deg, rgba(145, 58, 255, 0.42) 0%, rgba(23, 13, 37, 0) 50%, rgba(110, 32, 210, 0.5) 100%),
     #170D25;
 }
 .catalog-page, .orders-page { background: transparent !important; }
@@ -442,7 +442,7 @@ html[data-theme="dark"] .app-header { background: rgba(43, 25, 61, 0.55); }
 }
 .mobile-bottom-nav-item.active {
   color: #fff !important; font-weight: 700 !important;
-  background: linear-gradient(135deg, #c400fb 0%, #7a05fd 42%, #5a06f6 62%, #b80dfc 100%) !important;
+  background: var(--gradient) !important;
   box-shadow: 0 6px 18px rgba(130, 0, 255, 0.45);
 }
 .mobile-bottom-nav-badge { background: #e82c87 !important; border: 1.5px solid #fff; }

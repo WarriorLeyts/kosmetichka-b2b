@@ -144,7 +144,7 @@ export default async function StaffEditPage({
           <input name="password2" type="password" autoComplete="new-password" placeholder="Ещё раз" className={input} />
         </fieldset>
 
-        <button className="h-11 w-full cursor-pointer rounded-2xl bg-gradient-to-r from-pink-500 via-purple-500 to-blue-700 font-black text-white">
+        <button className="h-11 w-full cursor-pointer rounded-2xl bg-[image:var(--gradient)] font-black text-white">
           Сохранить
         </button>
       </form>
