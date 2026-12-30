@@ -23,6 +23,16 @@ export const HEADER_COPY = [
   "ТипДенежныхСредств", "СпособДоставки",
 ];
 
+// Child records of «Сайт Косметичка» in the UNF customer acquisition directory.
+// Both parts of a split order must keep the original buyer segment, even when
+// the order qualified only for card prices or the customer changed segment.
+export function siteOrderSource(order, env = process.env) {
+  const type = order.priceType || order.customer?.priceType;
+  return ["wholesale", "big_wholesale", "franchise"].includes(type)
+    ? env.ONEC_SITE_WHOLESALE_SOURCE || "5cf68db6-0441-11f2-b242-10ffe0cbb38c"
+    : env.ONEC_SITE_RETAIL_SOURCE || "5cf68dc6-0441-11f2-b242-10ffe0cbb38c";
+}
+
 export const isGuid = (v) => GUID.test(String(v || "")) && v !== EMPTY;
 const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
 
@@ -60,6 +70,7 @@ export function buildOrderBody(order, ctx) {
   const body = {};
   for (const k of HEADER_COPY) if (tpl[k] !== undefined && tpl[k] !== null && tpl[k] !== "") body[k] = tpl[k];
   body.ВидОперации = "ЗаказНаПродажу";
+  body.ИсточникПривлечения_Key = ctx.sourceRef || siteOrderSource(order);
   body.Number = ctx.number || orderNumber(order.id);
   if (ctx.warehouse) body.СтруктурнаяЕдиницаРезерв_Key = ctx.warehouse;
   // the moment it goes to 1С, not when the customer ordered (owner, 2026-11-10: the 1С list goes by upload time)
@@ -129,21 +140,21 @@ export async function orderTemplate(env = process.env) {
  */
 export async function findOrderDoc(number, createdAt, counterpartyRef = null, env = process.env) {
   const year = moscowLocal(createdAt).slice(0, 4);
-  const rows = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark,Контрагент_Key", $filter: `Number eq ${q(number)} and Date ge datetime'${year}-01-01T00:00:00'` }, env);
+  const rows = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark,Контрагент_Key,ИсточникПривлечения_Key", $filter: `Number eq ${q(number)} and Date ge datetime'${year}-01-01T00:00:00'` }, env);
   const byNumber = rows.find((r) => !r.DeletionMark && String(r.Number).trim() === number);
   if (byNumber || !isGuid(counterpartyRef)) return byNumber ?? null;
-  const same = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark,Контрагент_Key", $filter: `Контрагент_Key eq guid'${counterpartyRef}' and Date eq datetime'${moscowLocal(createdAt)}'` }, env);
+  const same = await odataGet(ENTITY, { $select: "Ref_Key,Number,Posted,DeletionMark,Контрагент_Key,ИсточникПривлечения_Key", $filter: `Контрагент_Key eq guid'${counterpartyRef}' and Date eq datetime'${moscowLocal(createdAt)}'` }, env);
   return same.find((r) => !r.DeletionMark) ?? null;
 }
 
 /** The order as prepareOrder wants it (db — a Prisma client).
- * @returns {Promise<{id:number,createdAt:Date,comment:string,customer:import("@prisma/client").Customer,items:Array<import("@prisma/client").OrderItem & {guid?:string}>}|null>}
+ * @returns {Promise<{id:number,priceType:string|null,createdAt:Date,comment:string,customer:import("@prisma/client").Customer,items:Array<import("@prisma/client").OrderItem & {guid?:string}>}|null>}
  */
 export async function loadOrder(db, id) {
   const o = await db.order.findUnique({ where: { id }, include: { customer: true, items: { orderBy: { id: "asc" } } } });
   if (!o) return null;
   const guids = new Map((await db.product.findMany({ where: { id: { in: o.items.map((i) => i.productId) } }, select: { id: true, guid: true } })).map((p) => [p.id, p.guid]));
-  return { id: o.id, createdAt: o.createdAt, comment: cmlComment(o), customer: o.customer, items: perfumeBundleExportPrices(o.items.map((i) => ({ ...i, guid: guids.get(i.productId) }))) };
+  return { id: o.id, priceType: o.priceType, createdAt: o.createdAt, comment: cmlComment(o), customer: o.customer, items: perfumeBundleExportPrices(o.items.map((i) => ({ ...i, guid: guids.get(i.productId) }))) };
 }
 
 const digits = (s) => String(s || "").replace(/\D/g, "");
@@ -374,7 +385,7 @@ export async function prepareOrder(order, env = process.env, { createMissingCont
   for (const it of order.items) if (!isGuid(it.guid)) problems.push(`Товар «${it.productName}» без кода 1С`);
   if (!order.items.length) problems.push("В заказе нет товаров");
   const units = await productUnits(order.items.map((i) => i.guid), env);
-  const ctx = { template, counterpartyRef, contractRef, units, customerName: c.companyName || c.name, phone: c.phone };
+  const ctx = { template, sourceRef: siteOrderSource(order, env), counterpartyRef, contractRef, units, customerName: c.companyName || c.name, phone: c.phone };
   // the common buyer: who it really is — first thing in the comment (both documents of a wholesale order)
   if (siteBuyer) ctx.commentPrefix = `Клиент: ${[c.companyName || c.name, c.phone].filter(Boolean).join(", ")}`;
   const body = buildOrderBody(order, ctx);
@@ -386,4 +397,10 @@ export async function prepareOrder(order, env = process.env, { createMissingCont
 export async function createOrderDoc(body, env = process.env) {
   await ensureCounterpartyAccounts(body.Контрагент_Key, env);
   return odataCreate(ENTITY, body, env);
+}
+
+// A retry may link a document created before this change. Preserve manual attribution.
+export async function fillLinkedSiteSource(doc, order, env = process.env) {
+  if (!isGuid(doc.Ref_Key) || doc.DeletionMark || doc.ИсточникПривлечения_Key !== EMPTY) return;
+  await odataPatch(ENTITY, doc.Ref_Key, { ИсточникПривлечения_Key: siteOrderSource(order, env) }, env);
 }

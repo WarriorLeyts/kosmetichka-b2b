@@ -72,3 +72,18 @@ it("exports the real gift-card SKU at zero with the discounted goods", () => {
   expect(body.Запасы[1]).toMatchObject({ Номенклатура: "real-card-guid", Количество: 1, Цена: 0, Сумма: 0 });
   expect(body.СуммаДокумента).toBe(3700);
 });
+
+describe("Сайт Косметичка — источник привлечения", () => {
+  const ctx = { template: { ИсточникПривлечения_Key: "unrelated" }, units: new Map() };
+  it.each(["wholesale", "big_wholesale", "franchise"])("keeps both warehouse documents in Опт for %s", (priceType) => {
+    const order = { id: 501, priceType, customer: { priceType: "retail" }, priceTier: "discount", items: [] };
+    const source = process.env.ONEC_SITE_WHOLESALE_SOURCE || "5cf68db6-0441-11f2-b242-10ffe0cbb38c";
+    for (const number of ["СА-000501", "СК-000501"]) {
+      expect(buildOrderBody(order, { ...ctx, number })).toMatchObject({ Number: number, ИсточникПривлечения_Key: source });
+    }
+  });
+  it("uses the retail order snapshot even after the profile was upgraded", () => {
+    const order = { id: 502, priceType: "retail", customer: { priceType: "wholesale" }, items: [] };
+    expect(buildOrderBody(order, ctx)).toMatchObject({ ИсточникПривлечения_Key: process.env.ONEC_SITE_RETAIL_SOURCE || "5cf68dc6-0441-11f2-b242-10ffe0cbb38c" });
+  });
+});
