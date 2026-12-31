@@ -30,6 +30,7 @@ const LINKS = [
 export function PromoClient({ canEdit }: { canEdit: boolean }) {
   const [data, setData] = useState<Data | null>(null);
   const [p, setP] = useState<PromoSettings | null>(null);
+  const [verifiedSource, setVerifiedSource] = useState("");
   const [verified, setVerified] = useState("");
   const [saved, setSaved] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,12 @@ export function PromoClient({ canEdit }: { canEdit: boolean }) {
 
   if (!data || !p) return <div className="text-sm text-neutral-500">Загрузка…</div>;
   const dirty = JSON.stringify(p) !== saved;
-  const set = (patch: Partial<PromoSettings>) => setP({ ...p, ...patch });
+  const set = (patch: Partial<PromoSettings>) => {
+    const next = { ...p, ...patch };
+    if ("startsAt" in patch || "endsAt" in patch || "name" in patch || patch.enabled === false)
+      delete next.priceSource;
+    setP(next);
+  };
   const running = promoActive(p, now);
   const status = !p.enabled
     ? { tone: "neutral" as const, text: "Выключена" }
@@ -70,7 +76,7 @@ export function PromoClient({ canEdit }: { canEdit: boolean }) {
     if (!v.success) return toast.error(v.error.issues[0]?.message ?? "Проверьте поля");
     setBusy(true);
     try {
-      const result = await cmsApi<Data>("/api/cms/settings/promo", { method: "PUT", body: { settings: next, action, revision: data.revision, draftRevision: data.draftRevision } });
+      const result = await cmsApi<Data>("/api/cms/settings/promo", { method: "PUT", body: { settings: next, action, verifiedSource, revision: data.revision, draftRevision: data.draftRevision } });
       setData(result);
       setP(result.settings);
       setSaved(JSON.stringify(result.settings));
@@ -132,7 +138,7 @@ export function PromoClient({ canEdit }: { canEdit: boolean }) {
             </div>
           </Card>
 
-          <PricingEditor p={p} set={set} canEdit={canEdit} onVerified={setVerified} />
+          <PricingEditor p={p} set={set} canEdit={canEdit} onVerified={(key, source) => {setVerified(key); setVerifiedSource(source)}} />
           <Card className="space-y-3 p-5">
             <div className="font-medium">Цвет</div>
             <p className="text-xs text-neutral-500">Заменяет фиолетовый акцент: кнопки, вкладки, выделенные пункты, ссылки. Логотип и расположение не меняются.</p>

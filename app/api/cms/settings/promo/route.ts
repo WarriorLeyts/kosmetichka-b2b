@@ -8,6 +8,10 @@ import { parseBody } from "@/lib/cms/validate";
 import { resolveImageUrl } from "@/lib/image";
 import { PROMO_SETTINGS_KEY, promoSchema, readPromo, editablePromo } from "@/lib/promoSchema";
 
+import { prepareSource, SourceError } from "@/scripts/campaign-source.js";
+import { publishPrices } from "@/lib/publishPrices";
+import { withPriceImportLock } from "@/scripts/price-import-lock.js";
+
 export const dynamic = "force-dynamic";
 
 // GET /api/cms/settings/promo — настройки акции + баннеры для выбора
@@ -43,6 +47,7 @@ export async function GET(request: Request) {
 const mutationSchema = z.object({
   action: z.enum(["draft", "publish"]),
   settings: promoSchema,
+  verifiedSource: z.string().optional(),
   revision: z.string().nullable(),
   draftRevision: z.string().nullable(),
 });
@@ -59,19 +64,31 @@ export async function PUT(request: Request) {
   const who = g.user.name || g.user.login;
   let before: unknown;
   try {
-    await prisma.$transaction(async tx => {
+    const needsPrices = action === "publish" && settings.enabled && settings.pricing.usePromoPrices;
+    const source = needsPrices ? await prepareSource(prisma, settings) : null;
+    if (source && source.version !== body.verifiedSource)
+      throw new SourceError("Проверьте цены из 1С ещё раз. Состав или условия акции изменились.");
+    delete settings.pricing.sourceVersion;
+    if (source) settings.pricing.sourceVersion = source.version;
+    const save = () => prisma.$transaction(async tx => {
       const published = await tx.cmsSetting.findUnique({ where: { key: PROMO_SETTINGS_KEY } });
       const draft = await tx.cmsSetting.findUnique({ where: { key: "promo_draft" } });
       if ((published?.updatedAt.toISOString() ?? null) !== body.revision || (draft?.updatedAt.toISOString() ?? null) !== body.draftRevision)
         throw new Error("PROMO_CONFLICT");
+      if (source) await publishPrices(tx, source, who);
       const key = action === "publish" ? PROMO_SETTINGS_KEY : "promo_draft";
       before = action === "publish" ? published?.value : draft?.value;
       await tx.cmsSetting.upsert({ where: { key },
         update: { value: settings as unknown as Prisma.InputJsonValue, updatedBy: who },
         create: { key, value: settings as unknown as Prisma.InputJsonValue, updatedBy: who } });
       if (action === "publish") await tx.cmsSetting.deleteMany({ where: { key: "promo_draft" } });
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable", timeout: 60000 });
+    if (source) await withPriceImportLock(save, process.env, {wait:false});
+    else await save();
   } catch (e) {
+    if (e instanceof SourceError) return NextResponse.json({error:e.message},{status:400});
+    if ((e as {code?:string}).code === "PRICE_IMPORT_BUSY")
+      return NextResponse.json({error:"Идёт обмен с 1С. Повторите публикацию после завершения."},{status:409});
     if ((e instanceof Error && e.message === "PROMO_CONFLICT") || (e as { code?: string }).code === "P2034")
       return NextResponse.json({ error: "Настройки уже изменил другой сотрудник. Обновите страницу и проверьте изменения." }, { status: 409 });
     throw e;

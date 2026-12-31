@@ -6,6 +6,7 @@ export type Campaign = {
   startsAt: string | null;
   endsAt: string | null;
   usePromoPrices: boolean;
+  sourceVersion?: string;
   wholesaleMin: number;
   bigWholesaleMin: number;
   discountSteps: { from: number; percent: number }[];

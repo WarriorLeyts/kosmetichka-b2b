@@ -265,7 +265,7 @@ async function main() {
   // Read the same pricing window as the site. A normal exchange must not cancel a running campaign.
   const promoSettings = await prisma.cmsSetting.findUnique({ where: { key: "promo" }, select: { value: true } });
   const campaign = campaignFromSettings(promoSettings?.value);
-  const selection = readPromoPriceSelection((await prisma.cmsSetting.findUnique({ where: { key: PROMO_SELECTION_KEY }, select: { value: true } }))?.value);
+  const selection = readPromoPriceSelection((await prisma.cmsSetting.findUnique({ where: { key: PROMO_SELECTION_KEY }, select: { value: true } }))?.value) ?? new Map();
 
   // Обрабатываем предложения
   const cameIntoStock = [];

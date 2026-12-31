@@ -56,7 +56,7 @@ const sortedMemo = new Map<string, { at: number; ids: number[] }>();
 let priceMemoLoading: Promise<PriceIndex> | null = null;
 let loadingPolicy = "";
 async function priceIndex(campaign: Campaign): Promise<PriceIndex> {
-  const policy = JSON.stringify([campaign.enabled, campaign.startsAt, campaign.endsAt, campaign.usePromoPrices]);
+  const policy = JSON.stringify([campaign.enabled, campaign.startsAt, campaign.endsAt, campaign.usePromoPrices, campaign.sourceVersion]);
   if (priceMemo && priceMemo.policy === policy && Date.now() - priceMemo.at < 120_000) return priceMemo;
   if (!priceMemoLoading || loadingPolicy !== policy) {
     loadingPolicy = policy;

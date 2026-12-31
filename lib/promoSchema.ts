@@ -30,6 +30,7 @@ const link = z
 
 export const campaignPricingSchema = z.object({
   usePromoPrices: z.boolean(),
+  sourceVersion: z.string().length(64).optional(),
   freeCardMin: z.number().int().min(1).max(100000000).nullable().optional(),
   wholesaleMin: z.number().int().min(1).max(100000000),
   bigWholesaleMin: z.number().int().min(1).max(100000000),
@@ -45,6 +46,7 @@ export const promoSchema = z
   .object({
     enabled: z.boolean().default(false),
     pricing: campaignPricingSchema.optional(),
+    priceSource: z.object({from:z.string().max(10),through:z.string().max(10),sharedPerfume:z.boolean()}).optional(),
     name: z.string().trim().max(80).default(""),
     /** ISO time; the panel sends Moscow midnights */
     startsAt: z.string().datetime({ offset: true }).nullable().default(null),
