@@ -32,6 +32,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { startOrdersTo1C } = await import("./lib/onecOrders");
     startOrdersTo1C();
+    const { startInvoiceSources } = await import("./lib/invoiceSources");
+    startInvoiceSources();
   }
   // Which linked MAXMA cards give the discount price: owner in the 1С group «Максма Скидка» (every 6 h)
   if (process.env.NEXT_RUNTIME === "nodejs") {
