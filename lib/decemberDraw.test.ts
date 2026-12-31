@@ -21,3 +21,11 @@ describe("Mega December draw eligibility", () => {
   expect(decemberDrawParticipation("retail", 4200, campaign, Date.parse(campaign.endsAt))).toBeNull();
  });
 });
+it("closes the draw at 18:30 Moscow and leaves existing registration records intact", () => {
+  const end = Date.parse("2026-12-31T15:30:00Z");
+  const entry = Object.freeze({ ...decemberDrawParticipation("retail", 3990, campaign, end - 1), endsAt: campaign.endsAt });
+  expect(decemberDrawForOrder(entry, "pending", end - 1)?.qualifyingSubtotal).toBe(3990);
+  expect(decemberDrawForOrder(entry, "pending", end)).toBeNull();
+  expect(decemberDrawParticipation("retail", 3990, campaign, end)).toBeNull();
+  expect(entry.endsAt).toBe(campaign.endsAt);
+});

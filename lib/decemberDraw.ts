@@ -1,7 +1,7 @@
 import { campaignActive, type Campaign } from "./campaign";
 export const DECEMBER_DRAW_ID = "mega-december-2026";
 export const DECEMBER_DRAW_START = "2026-12-01T00:00:00+03:00";
-export const DECEMBER_DRAW_END = "2027-01-01T00:00:00+03:00";
+export const DECEMBER_DRAW_END = "2026-12-31T18:30:00+03:00";
 /** Capture at checkout, before card repricing. A later catalogue update cannot change participation. */
 export function decemberDrawParticipation(priceType: string | null | undefined, qualifyingSubtotal: number, campaign: Campaign, now = Date.now()) {
   return ["retail", "discount"].includes(priceType ?? "") && Number.isFinite(qualifyingSubtotal) && qualifyingSubtotal >= 3990
